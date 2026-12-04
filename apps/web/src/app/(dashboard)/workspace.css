@@ -1,0 +1,365 @@
+/* Operational workspace. Scoped to keep navigation and public pages intact. */
+.workspace {
+  --muted: #65716c;
+  --line: #e3e8e5;
+  min-height: 100vh;
+  background: #f6f7f8;
+}
+.workspace .topbar {
+  height: 72px;
+  background: #ffffffed;
+  backdrop-filter: blur(12px);
+}
+.workspace .content {
+  max-width: 1480px;
+  padding: 32px 36px 56px;
+}
+.content .page-title {
+  align-items: center;
+  margin-bottom: 30px;
+}
+.content .page-title h1 {
+  font-size: clamp(25px, 2.2vw, 32px);
+  letter-spacing: -1px;
+  overflow-wrap: anywhere;
+}
+.content .eyebrow {
+  color: #63786d;
+  letter-spacing: 1.3px;
+  margin-bottom: 8px;
+}
+.content .page-title p {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.content .card,
+.content .stat {
+  border-radius: 12px;
+  box-shadow: 0 2px 3px #18382b03;
+}
+.content .card {
+  padding: 24px;
+}
+.content .section-heading h2,
+.content .card-heading h2 {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+}
+.content .section-heading {
+  align-items: flex-start;
+}
+.content .section-heading .text-link {
+  flex-shrink: 0;
+}
+.content .button {
+  min-height: 44px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.content .text-link,
+.content .details-form > summary {
+  color: #316e4d;
+}
+.content :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #316e4d;
+  outline-offset: 3px;
+}
+.content :is(.student-card, .lesson-row, .report-preview, .package-row):hover {
+  background: #f4f8f5;
+}
+.content .field :is(input, select, textarea),
+.content .search-input {
+  background: #fff;
+  border-color: #ccd6d0;
+  border-radius: 8px;
+}
+.content .badge {
+  font-size: 11px;
+  border-radius: 6px;
+}
+.content th {
+  background: #f7f9f8;
+  color: #59665f;
+}
+.content td {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+.overview-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.overview-label h2 {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.overview-label > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+.overview-metric {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  min-width: 0;
+}
+.overview-metric:hover {
+  border-color: #8eaf9b;
+  background: #fcfefc;
+}
+.metric-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #59665f;
+  font-size: 12px;
+}
+.metric-label > svg {
+  margin-left: auto;
+  color: #77857d;
+}
+.metric-icon,
+.empty-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.metric-icon.green {
+  color: #316e4d;
+  background: #edf5ef;
+}
+.metric-icon.blue {
+  color: #416d91;
+  background: #edf3f9;
+}
+.metric-icon.amber {
+  color: #926722;
+  background: #fcf4e6;
+}
+.overview-metric > strong {
+  display: block;
+  margin: 14px 0 3px;
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 650;
+  letter-spacing: -0.9px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.overview-metric > small {
+  font-size: 11px;
+}
+.dashboard-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(285px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.dashboard-columns > div {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  scroll-margin-top: 92px;
+}
+.agenda-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.agenda-filters button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #65716c;
+  font-size: 12px;
+}
+.agenda-filters button[aria-pressed="true"] {
+  color: #24563c;
+  background: #edf5ef;
+  border-color: #d9e8dd;
+  font-weight: 650;
+}
+.agenda-filters button:hover {
+  background: #f0f4f1;
+}
+.agenda-filters button span {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.agenda-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 34px 16px;
+  min-height: 255px;
+}
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  background: #f0f5f2;
+  color: #577762;
+  margin-bottom: 3px;
+  border-radius: 16px;
+}
+.agenda-empty p {
+  max-width: 320px;
+  font-size: 13px;
+}
+.agenda-empty .button {
+  margin-top: 7px;
+}
+.content .lesson-row {
+  padding: 18px 8px;
+}
+.content .lesson-main h3,
+.package-name h3,
+.report-preview h3 {
+  overflow-wrap: anywhere;
+}
+.report-preview {
+  display: block;
+  padding: 17px 8px;
+}
+.report-preview .badge {
+  margin-top: 10px;
+}
+.report-preview p {
+  overflow-wrap: anywhere;
+}
+.followup-footer {
+  padding-top: 18px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.package-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.package-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #edf2ee;
+  color: #537260;
+  font-weight: 650;
+}
+.package-name {
+  flex: 1;
+  min-width: 0;
+}
+.package-name p {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.package-remaining .progress {
+  margin: 8px 0 0;
+  height: 4px;
+}
+.package-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  color: #54755e;
+  font-size: 13px;
+}
+@media (max-width: 1200px) {
+  .overview-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .workspace .topbar {
+    height: 68px;
+  }
+  .workspace .content {
+    padding: 24px 16px 106px;
+  }
+  .content .page-title {
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 26px;
+  }
+  .content .page-title p {
+    font-size: 13px;
+  }
+  .content .card {
+    padding: 18px;
+  }
+  .content .section-heading {
+    flex-wrap: wrap;
+  }
+  .overview-label {
+    flex-wrap: wrap;
+  }
+  .overview-metrics {
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .overview-metric {
+    padding: 14px;
+  }
+  .metric-label {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .metric-label > span:nth-child(2) {
+    flex-basis: calc(100% - 45px);
+  }
+  .metric-label > svg {
+    display: none;
+  }
+  .overview-metric > strong {
+    font-size: 24px;
+  }
+  .dashboard-columns,
+  .dashboard-columns > div {
+    gap: 18px;
+  }
+  .package-row {
+    flex-wrap: wrap;
+  }
+  .package-remaining {
+    margin-left: 48px;
+    flex-basis: calc(100% - 78px);
+  }
+  .package-name {
+    flex-basis: calc(100% - 48px);
+  }
+}

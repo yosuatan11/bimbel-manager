@@ -1,0 +1,294 @@
+generator client {
+  provider = "prisma-client"
+  output = "../generated/client"
+}
+datasource db {
+  provider = "postgresql"
+}
+enum Role {
+  OWNER
+  TEACHER
+}
+enum Service {
+  GROUP
+  PRIVATE
+}
+enum SessionStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+enum Attendance {
+  PRESENT
+  ABSENT
+}
+enum MakeupStatus {
+  OPEN
+  COMPLETED
+  FORFEITED
+}
+enum ReportStatus {
+  DRAFT
+  SUBMITTED
+  REVISION
+  APPROVED
+}
+model User {
+  id String @id
+  name String
+  email String @unique
+  emailVerified Boolean @default(false)
+  image String?
+  role Role @default(TEACHER)
+  active Boolean @default(true)
+  phone String @default("")
+  subjects String @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sessions AuthSession[]
+  accounts Account[]
+  lessons Lesson[]
+  fees Fee[]
+  reports Report[]
+  payouts Payout[]
+}
+model AuthSession {
+  id String @id
+  expiresAt DateTime
+  token String @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+model Account {
+  id String @id
+  accountId String
+  providerId String
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken String?
+  refreshToken String?
+  idToken String?
+  accessTokenExpiresAt DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope String?
+  password String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+model Verification {
+  id String @id
+  identifier String
+  value String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([identifier])
+}
+model RateLimit {
+  id String @id @default(cuid())
+  key String @unique
+  count Int
+  lastRequest BigInt
+}
+model Settings {
+  id String @id @default("main")
+  name String @default("Bimbel Agape")
+  groupPercent Int @default(30)
+  privatePercent Int @default(70)
+  maxMakeups Int?
+  minNoticeHours Int?
+  linkDays Int?
+  durationMinutes Int?
+  makeupAbsencePolicy String?
+  updatedAt DateTime @updatedAt
+}
+model Student {
+  id String @id @default(cuid())
+  name String
+  level String
+  school String @default("")
+  guardianName String
+  guardianPhone String
+  address String @default("")
+  notes String @default("")
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  cycles Cycle[]
+  memberships Membership[]
+  parentLinks ParentLink[]
+}
+model ClassGroup {
+  id String @id @default(cuid())
+  name String
+  subject String
+  service Service
+  location String
+  active Boolean @default(true)
+  memberships Membership[]
+  lessons Lesson[]
+}
+model Membership {
+  id String @id @default(cuid())
+  classId String
+  classGroup ClassGroup @relation(fields:[classId], references:[id])
+  studentId String
+  student Student @relation(fields:[studentId], references:[id])
+  active Boolean @default(true)
+  @@unique([classId, studentId])
+}
+model Cycle {
+  id String @id @default(cuid())
+  studentId String
+  student Student @relation(fields:[studentId], references:[id])
+  name String
+  service Service
+  price Int
+  total Int
+  teacherPercent Int
+  maxMakeups Int
+  minNoticeHours Int
+  makeupAbsencePolicy String
+  startsAt DateTime
+  paidAt DateTime?
+  paymentMethod String @default("")
+  paymentReference String @default("")
+  createdAt DateTime @default(now())
+  slots Slot[]
+  participants Participation[]
+  @@index([studentId])
+}
+model PackageTemplate {
+  id String @id @default(cuid())
+  name String
+  service Service
+  price Int
+  total Int
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+}
+model Slot {
+  id String @id @default(cuid())
+  cycleId String
+  cycle Cycle @relation(fields:[cycleId], references:[id])
+  number Int
+  feeAmount Int
+  consumedAt DateTime?
+  origin Participation? @relation("OriginSlot")
+  makeup Makeup?
+  fee Fee?
+  @@unique([cycleId, number])
+}
+model Lesson {
+  id String @id @default(cuid())
+  title String
+  classId String?
+  classGroup ClassGroup? @relation(fields:[classId], references:[id])
+  teacherId String
+  teacher User @relation(fields:[teacherId], references:[id])
+  startsAt DateTime
+  endsAt DateTime
+  location String
+  seriesId String?
+  status SessionStatus @default(SCHEDULED)
+  cancellationReason String?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  participants Participation[]
+  @@index([teacherId, startsAt])
+  @@index([seriesId])
+}
+model Participation {
+  id String @id @default(cuid())
+  lessonId String
+  lesson Lesson @relation(fields:[lessonId], references:[id])
+  cycleId String
+  cycle Cycle @relation(fields:[cycleId], references:[id])
+  attendance Attendance?
+  notifiedAt DateTime?
+  absenceReason String @default("")
+  originSlotId String? @unique
+  originSlot Slot? @relation("OriginSlot", fields:[originSlotId], references:[id])
+  makeupId String?
+  makeup Makeup? @relation("MakeupAttendance",fields:[makeupId], references:[id])
+  reports Report[]
+  fee Fee?
+  @@unique([lessonId, cycleId])
+  @@index([makeupId])
+}
+model Makeup {
+  id String @id @default(cuid())
+  slotId String @unique
+  slot Slot @relation(fields:[slotId], references:[id])
+  status MakeupStatus @default(OPEN)
+  grantedAt DateTime @default(now())
+  attempts Participation[] @relation("MakeupAttendance")
+}
+model Report {
+  id String @id @default(cuid())
+  participationId String
+  participation Participation @relation(fields:[participationId], references:[id])
+  authorId String
+  author User @relation(fields:[authorId], references:[id])
+  version Int
+  status ReportStatus @default(DRAFT)
+  topic String
+  understanding String
+  progress String
+  difficulty String
+  nextSteps String
+  reviewNote String @default("")
+  reviewedBy String?
+  approvedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([participationId, version])
+  @@index([status])
+}
+model Fee {
+  id String @id @default(cuid())
+  slotId String @unique
+  slot Slot @relation(fields:[slotId], references:[id])
+  participationId String @unique
+  participation Participation @relation(fields:[participationId], references:[id])
+  teacherId String
+  teacher User @relation(fields:[teacherId], references:[id])
+  amount Int
+  earnedAt DateTime
+  payoutId String?
+  payout Payout? @relation(fields:[payoutId], references:[id])
+  @@index([teacherId, earnedAt])
+}
+model Payout {
+  id String @id @default(cuid())
+  teacherId String
+  teacher User @relation(fields:[teacherId], references:[id])
+  amount Int
+  paidAt DateTime
+  reference String
+  fees Fee[]
+}
+model ParentLink {
+  id String @id @default(cuid())
+  studentId String
+  student Student @relation(fields:[studentId], references:[id])
+  tokenHash String @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+}
+model AuditEvent {
+  id String @id @default(cuid())
+  actorId String
+  action String
+  entityId String
+  detail String
+  createdAt DateTime @default(now())
+  @@index([entityId, createdAt])
+}

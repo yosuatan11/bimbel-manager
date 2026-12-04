@@ -1,0 +1,1 @@
+{"nodes": [{"id": "packages_db_agents_skills_prisma_orm_setup_references_v7_mysql_doc", "label": "Prisma 7 MySQL and MariaDB Setup Reference", "file_type": "document", "source_file": "packages/db/.agents/skills/prisma-orm-setup/references/v7-mysql.md", "source_location": "lines 1-132", "confidence": "EXTRACTED", "confidence_score": 1.0}], "edges": [], "hyperedges": []}

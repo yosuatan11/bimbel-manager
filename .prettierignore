@@ -1,0 +1,8 @@
+node_modules
+.next
+pnpm-lock.yaml
+packages/db/generated
+packages/db/prisma/migrations
+docs/PLANNING-WEBSITE-BIMBEL.md
+playwright-report
+test-results

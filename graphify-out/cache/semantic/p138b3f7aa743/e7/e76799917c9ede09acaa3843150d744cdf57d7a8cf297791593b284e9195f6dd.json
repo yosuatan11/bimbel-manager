@@ -1,0 +1,1 @@
+{"nodes": [{"id": "packages_db_agents_skills_prisma_orm_setup_references_v6_mongodb_doc", "label": "Prisma 6 MongoDB Setup Reference", "file_type": "document", "source_file": "packages/db/.agents/skills/prisma-orm-setup/references/v6-mongodb.md", "source_location": "lines 1-102", "confidence": "EXTRACTED", "confidence_score": 1.0}], "edges": [], "hyperedges": []}

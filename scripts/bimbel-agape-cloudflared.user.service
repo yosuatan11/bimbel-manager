@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare Tunnel for Bimbel Manager
+After=network-online.target bimbel-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /home/yosua/.cloudflared/bimbel-agape.token
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Bimbel Manager Next.js application (user service)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/yosua/self/bimbel-manager
+Environment=NODE_ENV=production
+Environment=PORT=3000
+EnvironmentFile=/home/yosua/self/bimbel-manager/.env
+ExecStart=/usr/bin/pnpm --filter @bimbel/web start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

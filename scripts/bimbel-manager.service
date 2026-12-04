@@ -1,0 +1,21 @@
+[Unit]
+Description=Bimbel Manager Next.js application
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=yosua
+Group=yosua
+WorkingDirectory=/home/yosua/self/bimbel-manager
+Environment=NODE_ENV=production
+Environment=PORT=3000
+EnvironmentFile=/home/yosua/self/bimbel-manager/.env
+ExecStart=/usr/bin/pnpm --filter @bimbel/web start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+{"nodes": [{"id": "packages_db_agents_skills_prisma_cli_references_complete_prisma_complete", "label": "prisma complete", "file_type": "document", "source_file": "packages/db/.agents/skills/prisma-cli/references/complete.md", "source_line": 1, "summary": "Generates shell completion scripts for zsh, bash, fish, and powershell."}], "edges": [], "hyperedges": []}
