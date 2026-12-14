@@ -299,7 +299,7 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 	}
 
 	lRows, err := s.db.QueryContext(ctx, `
-		SELECT id, student_id, expires_at, revoked_at, created_at
+		SELECT id, student_id, version, expires_at, revoked_at, created_at
 		FROM parent_links WHERE student_id = ? ORDER BY created_at DESC
 	`, studentID)
 	if err != nil {
@@ -309,7 +309,7 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 	var links []ParentLink
 	for lRows.Next() {
 		var l ParentLink
-		if err := lRows.Scan(&l.ID, &l.StudentID, &l.ExpiresAt, &l.RevokedAt, &l.CreatedAt); err != nil {
+		if err := lRows.Scan(&l.ID, &l.StudentID, &l.Version, &l.ExpiresAt, &l.RevokedAt, &l.CreatedAt); err != nil {
 			return StudentDetail{}, err
 		}
 		links = append(links, l)

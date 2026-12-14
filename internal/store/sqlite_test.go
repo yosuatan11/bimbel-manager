@@ -10,6 +10,7 @@ import (
 func TestFullBimbelWorkflow(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("OWNER_PASSWORD", "owner-password-123")
+	t.Setenv("PARENT_LINK_SECRET", "test-parent-link-secret-0123456789")
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	st, err := NewSQLiteStore(dbPath)
 	if err != nil {
@@ -121,14 +122,24 @@ func TestFullBimbelWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateParentLink: %v", err)
 	}
+	// Get-or-create: token permanen yang sama, tidak generate ulang.
 	rawToken2, _, err := st.CreateParentLink(ctx, owner.ID, student.ID)
-	if err != nil || rawToken2 == rawToken {
-		t.Fatalf("expected CreateParentLink to rotate token, got %q vs %q (err=%v)", rawToken2, rawToken, err)
+	if err != nil || rawToken2 != rawToken {
+		t.Fatalf("expected idempotent permanent token, got %q vs %q (err=%v)", rawToken2, rawToken, err)
+	}
+	// Token palsu (format permanen, tanda tangan salah) ditolak.
+	if _, err := st.GetParentPortalByToken(ctx, student.ID+".1.forgedsignatureforgedsignatureforged12"); err == nil {
+		t.Fatalf("expected forged parent token to be rejected")
+	}
+	// Rotasi: token berubah dan token lama ditolak.
+	rotated, _, err := st.RotateParentLink(ctx, owner.ID, student.ID)
+	if err != nil || rotated == rawToken {
+		t.Fatalf("expected rotation to change token, got %q vs %q (err=%v)", rotated, rawToken, err)
 	}
 	if _, err := st.GetParentPortalByToken(ctx, rawToken); err == nil {
-		t.Fatalf("expected old parent link to be revoked after rotation")
+		t.Fatalf("expected old parent link to be rejected after rotation")
 	}
-	rawToken = rawToken2
+	rawToken = rotated
 	portal, err := st.GetParentPortalByToken(ctx, rawToken)
 	if err != nil {
 		t.Fatalf("GetParentPortalByToken: %v", err)

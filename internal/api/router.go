@@ -122,6 +122,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Put("/settings", h.updateSettings)
 			r.With(h.requireOwner).Get("/parent-links", h.listParentLinks)
 			r.With(h.requireOwner).Post("/students/{id}/parent-links", h.createParentLink)
+			r.With(h.requireOwner).Post("/students/{id}/parent-link/rotate", h.rotateParentLink)
 			r.With(h.requireOwner).Post("/parent-links/{id}/revoke", h.revokeParentLink)
 			r.With(h.requireOwner).Get("/audit", h.listAudit)
 			r.With(h.requireOwner).Get("/backup", h.downloadBackup)

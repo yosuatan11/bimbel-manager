@@ -669,11 +669,6 @@ export default function App() {
     }
   }
 
-  const hasActiveParentLink = (studentId: string) =>
-    parentLinks.some(
-      (pl) => pl.studentId === studentId && !pl.revokedAt && new Date(pl.expiresAt).getTime() > Date.now(),
-    )
-
   const createParentLinkAndShow = async (studentId: string) => {
     const res = await api.createParentLink(studentId)
     setGeneratedLink(`/p/${res.token}`)
@@ -682,29 +677,34 @@ export default function App() {
     return res.token
   }
 
-  /** Buat tautan wali; bila tautan aktif sudah ada, minta konfirmasi karena token lama tak bisa ditampilkan lagi. */
+  /** Tautan wali permanen: get-or-create, token yang sama ditampilkan lagi tanpa mencabut yang lama. */
   const requestParentLink = (studentId: string, studentName: string) => {
-    const doCreate = async () => {
-      await createParentLinkAndShow(studentId)
-      notify(`Tautan wali ${studentName} dibuat (tautan lama dicabut)`)
-    }
-    if (hasActiveParentLink(studentId)) {
-      setConfirmErr('')
-      setConfirmAction({
-        title: 'Buat Tautan Wali Baru?',
-        body: `${studentName} sudah punya tautan wali aktif, tetapi tokennya tidak bisa ditampilkan lagi. Membuat tautan baru akan mencabut tautan lama. Lanjutkan?`,
-        confirmLabel: 'Buat Baru & Cabut Lama',
-        run: doCreate,
-      })
-    } else {
-      withBusy(`link-${studentId}`, async () => {
-        try {
-          await doCreate()
-        } catch (e: unknown) {
-          setErr(errMsg(e, 'Gagal membuat tautan wali'))
-        }
-      })
-    }
+    withBusy(`link-${studentId}`, async () => {
+      try {
+        await createParentLinkAndShow(studentId)
+        notify(`Tautan wali ${studentName} siap disalin/dikirim`)
+      } catch (e: unknown) {
+        setErr(errMsg(e, 'Gagal membuat tautan wali'))
+      }
+    })
+  }
+
+  /** Ganti tautan: versi baru, tautan lama langsung tidak bisa dibuka. */
+  const requestRotateParentLink = (studentId: string, studentName: string) => {
+    setConfirmErr('')
+    setConfirmAction({
+      title: 'Ganti Tautan Wali?',
+      body: `Tautan portal ${studentName} yang sekarang akan langsung tidak bisa dibuka lagi. Wali harus memakai tautan baru yang akan ditampilkan. Lanjutkan?`,
+      confirmLabel: 'Ya, Ganti Tautan',
+      danger: true,
+      run: async () => {
+        const res = await api.rotateParentLink(studentId)
+        setGeneratedLink(`/p/${res.token}`)
+        setPendingWaUrl('')
+        notify(`Tautan wali ${studentName} diganti; kirim tautan baru ke wali`)
+        refreshSome(['parentLinks', 'audit'])
+      },
+    })
   }
 
   const remindInvoiceWA = (inv: Invoice) => {
@@ -714,6 +714,7 @@ export default function App() {
   }
 
   const sendInvoiceWA = (inv: Invoice) => {
+    // Tautan permanen get-or-create: tidak mencabut tautan yang sudah dipegang wali.
     const doSend = async () => {
       // Buka tab kosong selagi masih dalam konteks klik agar tidak diblokir popup blocker.
       const waTab = inv.guardianPhone ? window.open('about:blank', '_blank') : null
@@ -723,38 +724,28 @@ export default function App() {
         const text = `Halo ${inv.guardianName || 'Bapak/Ibu'}, berikut rincian tagihan ${inv.invoiceNo} untuk ${inv.studentName} (${inv.cycleName}) sebesar ${rp(inv.amount)} jatuh tempo ${inv.dueDate}.\n\nDetail & instruksi transfer: ${link}`
         setGeneratedLink(`/p/${res.token}`)
         if (!inv.guardianPhone) {
-          notify('Nomor HP wali kosong; salin tautan di atas')
+          notify('Nomor HP wali kosong; salin tautan di kartu kanan bawah')
         } else if (waTab) {
           waTab.location.href = waUrl(inv.guardianPhone, text)
           setPendingWaUrl('')
         } else {
           setPendingWaUrl(waUrl(inv.guardianPhone, text))
-          notify('Popup diblokir browser; klik tombol Kirim via WhatsApp di atas')
+          notify('Popup diblokir browser; klik tombol Kirim via WhatsApp di kartu tautan')
         }
-        refreshSome(['parentLinks','audit'])
+        refreshSome(['parentLinks', 'audit'])
       } catch (e: unknown) {
         waTab?.close()
         setErr(errMsg(e, 'Gagal menyiapkan tautan tagihan'))
         throw e
       }
     }
-    if (hasActiveParentLink(inv.studentId)) {
-      setConfirmErr('')
-      setConfirmAction({
-        title: 'Kirim Tagihan dengan Tautan Baru?',
-        body: `${inv.studentName} sudah punya tautan wali aktif, tetapi tokennya tidak bisa ditampilkan lagi. Mengirim tagihan akan membuat tautan baru dan mencabut yang lama. Lanjutkan?`,
-        confirmLabel: 'Buat Baru & Kirim',
-        run: doSend,
-      })
-    } else {
-      withBusy(`wa-${inv.id}`, async () => {
-        try {
-          await doSend()
-        } catch {
-          // error sudah ditampilkan
-        }
-      })
-    }
+    withBusy(`wa-${inv.id}`, async () => {
+      try {
+        await doSend()
+      } catch {
+        // error sudah ditampilkan
+      }
+    })
   }
 
   const q = searchQuery.trim().toLowerCase()
@@ -1914,7 +1905,7 @@ export default function App() {
               {isOwner && subTab === 'links' && (
                 <Panel
                   title="Tautan Portal Orang Tua"
-                  subtitle="Daftar tautan yang pernah dibuat; cabut akses kapan saja jika sudah tidak diperlukan"
+                  subtitle="Satu tautan permanen per siswa; tampilkan/salin kapan saja, ganti tautan bila bocor, cabut akses bila tidak diperlukan"
                 >
                   {parentLinks.length === 0 ? (
                     <p className="text-[13px] text-[#65716c]">Belum ada tautan wali yang dibuat.</p>
@@ -1940,14 +1931,21 @@ export default function App() {
                               {active ? (
                                 <>
                                   <Badge tone="brand">Aktif</Badge>
-                                  <span className="text-[11px] text-[#65716c]">Token tidak ditampilkan lagi</span>
+                                  <span className="text-[11px] text-[#65716c]">Tautan permanen v{pl.version}</span>
                                   <Button
                                     size="sm"
                                     variant="secondary"
                                     disabled={!!busy[`link-${pl.studentId}`]} loading={!!busy[`link-${pl.studentId}`]}
                                     onClick={() => requestParentLink(pl.studentId, pl.studentName || 'Siswa')}
                                   >
-                                    Buat Baru
+                                    Tampilkan Tautan
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => requestRotateParentLink(pl.studentId, pl.studentName || 'Siswa')}
+                                  >
+                                    Ganti Tautan
                                   </Button>
                                   <Button
                                     size="sm"
@@ -4473,7 +4471,7 @@ export default function App() {
           >
             {window.location.origin + generatedLink}
           </a>
-          <p className="text-xs text-[#6b7a70]">Salin sekarang, tautan ini hanya ditampilkan sekali.</p>
+          <p className="text-xs text-[#6b7a70]">Tautan permanen siswa ini; bisa ditampilkan dan dikirim ulang kapan saja.</p>
           <span className="flex flex-wrap gap-1.5">
             {pendingWaUrl && (
               <a

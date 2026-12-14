@@ -199,6 +199,7 @@ type ParentLink struct {
 	StudentName  string  `json:"studentName,omitempty"`
 	GuardianName string  `json:"guardianName,omitempty"`
 	Token        string  `json:"token,omitempty"`
+	Version      int     `json:"version"`
 	ExpiresAt    string  `json:"expiresAt"`
 	RevokedAt    *string `json:"revokedAt"`
 	CreatedAt    string  `json:"createdAt"`

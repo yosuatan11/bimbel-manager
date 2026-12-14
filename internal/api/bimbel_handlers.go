@@ -546,6 +546,18 @@ func (h *Handler) createParentLink(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) rotateParentLink(w http.ResponseWriter, r *http.Request) {
+	rawToken, link, err := h.store.RotateParentLink(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token": rawToken,
+		"link":  link,
+	})
+}
+
 func (h *Handler) revokeParentLink(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.RevokeParentLink(r.Context(), currentUser(r).ID, chi.URLParam(r, "id")); err != nil {
 		writeErr(w, err)

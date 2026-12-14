@@ -51,6 +51,7 @@ func (c *apiClient) do(method, path string, body any) (int, []byte) {
 
 func TestEndToEndAPIAndAuthFlows(t *testing.T) {
 	t.Setenv("OWNER_PASSWORD", "owner-password-123")
+	t.Setenv("PARENT_LINK_SECRET", "test-parent-link-secret-0123456789")
 	dbPath := filepath.Join(t.TempDir(), "api_test.db")
 	st, err := store.NewSQLiteStore(dbPath)
 	if err != nil {
@@ -253,7 +254,7 @@ func TestEndToEndAPIAndAuthFlows(t *testing.T) {
 		t.Fatalf("unexpected teacher reports: %+v", tReps)
 	}
 
-	// 7. Parent link reuse + SSR portal + revoke
+	// 7. Parent link permanen (get-or-create) + rotasi + SSR portal + revoke
 	_, rawPL1 := owner.do("POST", "/api/students/"+stu.ID+"/parent-links", nil)
 	_, rawPL2 := owner.do("POST", "/api/students/"+stu.ID+"/parent-links", nil)
 	var pl1, pl2 struct {
@@ -262,13 +263,24 @@ func TestEndToEndAPIAndAuthFlows(t *testing.T) {
 	}
 	_ = json.Unmarshal(rawPL1, &pl1)
 	_ = json.Unmarshal(rawPL2, &pl2)
-	if pl1.Token == "" || pl1.Token == pl2.Token {
-		t.Fatalf("expected parent link token rotation, got %q vs %q", pl1.Token, pl2.Token)
+	if pl1.Token == "" || pl1.Token != pl2.Token {
+		t.Fatalf("expected idempotent permanent token, got %q vs %q", pl1.Token, pl2.Token)
+	}
+	// Rotasi mengganti token; token lama 404.
+	_, rawRot := owner.do("POST", "/api/students/"+stu.ID+"/parent-link/rotate", nil)
+	var rot struct {
+		Token string           `json:"token"`
+		Link  store.ParentLink `json:"link"`
+	}
+	_ = json.Unmarshal(rawRot, &rot)
+	if rot.Token == "" || rot.Token == pl1.Token {
+		t.Fatalf("expected rotation to change token, got %q vs %q", rot.Token, pl1.Token)
 	}
 	if c, _ := owner.do("GET", "/p/"+pl1.Token, nil); c != http.StatusNotFound {
-		t.Fatalf("expected old parent link revoked, got %d", c)
+		t.Fatalf("expected old parent link revoked after rotation, got %d", c)
 	}
-	pl1 = pl2
+	pl1.Token = rot.Token
+	pl1.Link = rot.Link
 
 	code, html := owner.do("GET", "/p/"+pl1.Token, nil)
 	if code != http.StatusOK || !strings.Contains(string(html), "Jadwal Mendatang") || !strings.Contains(string(html), "Tagihan &amp; Pembayaran") {

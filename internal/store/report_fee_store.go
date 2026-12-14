@@ -2,12 +2,16 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -466,59 +470,205 @@ func (s *SQLiteStore) CreateParentLink(ctx context.Context, actorID, studentID s
 	return raw, link, nil
 }
 
-// createParentLinkTx revokes any active links for the student and creates a
-// fresh one. Only the SHA-256 hash is stored; the raw token is returned once.
-func createParentLinkTx(ctx context.Context, tx *sql.Tx, actorID, studentID string) (string, ParentLink, error) {
+// --- Permanent parent links ---
+//
+// Token format: <studentID>.<version>.<base64url(HMAC-SHA256(secret,
+// "parent-link:"+studentID+":"+version)[:32])>. The secret comes from the
+// PARENT_LINK_SECRET environment variable and is never stored in the DB or
+// git, so the same token can be recomputed on demand (get-or-create) without
+// persisting the raw token. Rotating bumps the version, which kills the old
+// token. Legacy random-hash links (pre-permanent) keep working via the
+// token_hash fallback in GetParentPortalByToken until they expire or are
+// revoked; they are distinguished from permanent rows because their stored
+// hash does not match the recomputed HMAC token for their version.
+
+func parentLinkSecret() (string, error) {
+	secret := strings.TrimSpace(os.Getenv("PARENT_LINK_SECRET"))
+	if secret == "" {
+		return "", domain.NewBusinessError("PARENT_LINK_SECRET belum diatur di server; tautan wali tidak bisa dibuat/dibuka. Atur env tersebut lalu restart aplikasi.")
+	}
+	return secret, nil
+}
+
+func permanentParentToken(secret, studentID string, version int) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("parent-link:" + studentID + ":" + strconv.Itoa(version)))
+	sum := mac.Sum(nil)[:32]
+	return studentID + "." + strconv.Itoa(version) + "." + base64.RawURLEncoding.EncodeToString(sum)
+}
+
+// parsePermanentParentToken returns studentID/version when the token has the
+// permanent format AND a valid HMAC signature.
+func parsePermanentParentToken(secret, raw string) (string, int, bool) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || parts[0] == "" {
+		return "", 0, false
+	}
+	version, err := strconv.Atoi(parts[1])
+	if err != nil || version < 1 {
+		return "", 0, false
+	}
+	expected := permanentParentToken(secret, parts[0], version)
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(raw)) != 1 {
+		return "", 0, false
+	}
+	return parts[0], version, true
+}
+
+func parentLinkDaysTx(ctx context.Context, tx *sql.Tx) (int, error) {
+	st, err := getSettingsTx(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if st.LinkDays != nil && *st.LinkDays >= 1 {
+		return *st.LinkDays, nil
+	}
+	return 7, nil
+}
+
+func ensureStudentExistsTx(ctx context.Context, tx *sql.Tx, studentID string) error {
 	if studentID == "" {
-		return "", ParentLink{}, domain.NewBusinessError("Siswa wajib dipilih.")
+		return domain.NewBusinessError("Siswa wajib dipilih.")
 	}
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM students WHERE id = ?`, studentID).Scan(&exists); err != nil {
-		return "", ParentLink{}, err
+		return err
 	}
 	if exists == 0 {
-		return "", ParentLink{}, domain.NewBusinessError("Siswa tidak ditemukan.")
+		return domain.NewBusinessError("Siswa tidak ditemukan.")
 	}
-	st, err := getSettingsTx(ctx, tx)
+	return nil
+}
+
+// insertPermanentParentLinkTx creates a new permanent row at max(version)+1.
+// Caller is responsible for revoking previous rows when rotating; plain
+// get-or-create deliberately leaves legacy links alive until expiry/revoke.
+func insertPermanentParentLinkTx(ctx context.Context, tx *sql.Tx, secret, studentID string, days int) (string, ParentLink, error) {
+	var maxVersion int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM parent_links WHERE student_id = ?`, studentID).Scan(&maxVersion); err != nil {
+		return "", ParentLink{}, err
+	}
+	version := maxVersion + 1
+	rawToken := permanentParentToken(secret, studentID, version)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	expStr := now.Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
+	id := newID()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO parent_links (id, student_id, token_hash, token_raw, version, expires_at, created_at)
+		VALUES (?, ?, ?, '', ?, ?, ?)
+	`, id, studentID, hashToken(rawToken), version, expStr, nowStr); err != nil {
+		return "", ParentLink{}, err
+	}
+	return rawToken, ParentLink{ID: id, StudentID: studentID, Token: rawToken, Version: version, ExpiresAt: expStr, CreatedAt: nowStr}, nil
+}
+
+// createParentLinkTx is get-or-create: if an active permanent link exists for
+// the student, the SAME token is recomputed and returned (no new row, no
+// revoke, no audit entry) and its expiry is extended by linkDays so the
+// permanent link does not silently die. Otherwise a new permanent row is
+// created (legacy active links stay valid until expiry/revoke).
+func createParentLinkTx(ctx context.Context, tx *sql.Tx, actorID, studentID string) (string, ParentLink, error) {
+	if err := ensureStudentExistsTx(ctx, tx, studentID); err != nil {
+		return "", ParentLink{}, err
+	}
+	secret, err := parentLinkSecret()
 	if err != nil {
 		return "", ParentLink{}, err
 	}
-	days := 7
-	if st.LinkDays != nil && *st.LinkDays >= 1 {
-		days = *st.LinkDays
+	days, err := parentLinkDaysTx(ctx, tx)
+	if err != nil {
+		return "", ParentLink{}, err
 	}
 
-	now := time.Now().UTC()
-	nowStr := now.Format(time.RFC3339Nano)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, token_hash, version, expires_at, created_at FROM parent_links
+		WHERE student_id = ? AND revoked_at IS NULL ORDER BY version DESC
+	`, studentID)
+	if err != nil {
+		return "", ParentLink{}, err
+	}
+	type candidate struct {
+		id, hash, expiresAt, createdAt string
+		version                        int
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.hash, &c.version, &c.expiresAt, &c.createdAt); err != nil {
+			_ = rows.Close()
+			return "", ParentLink{}, err
+		}
+		candidates = append(candidates, c)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", ParentLink{}, err
+	}
+	for _, c := range candidates {
+		rawToken := permanentParentToken(secret, studentID, c.version)
+		if subtle.ConstantTimeCompare([]byte(hashToken(rawToken)), []byte(c.hash)) != 1 {
+			continue // legacy random-hash link, not permanent
+		}
+		expStr := time.Now().UTC().Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
+		if _, err := tx.ExecContext(ctx, `UPDATE parent_links SET expires_at = ? WHERE id = ?`, expStr, c.id); err != nil {
+			return "", ParentLink{}, err
+		}
+		return rawToken, ParentLink{ID: c.id, StudentID: studentID, Token: rawToken, Version: c.version, ExpiresAt: expStr, CreatedAt: c.createdAt}, nil
+	}
+
+	rawToken, link, err := insertPermanentParentLinkTx(ctx, tx, secret, studentID, days)
+	if err != nil {
+		return "", ParentLink{}, err
+	}
+	if err := logAudit(tx, actorID, "CREATE_PARENT_LINK", link.ID, "Membuat tautan orang tua untuk siswa "+studentName(tx, studentID)); err != nil {
+		return "", ParentLink{}, err
+	}
+	return rawToken, link, nil
+}
+
+// RotateParentLink revokes all active links for the student and creates a new
+// permanent version, so the previously shared token stops working.
+func (s *SQLiteStore) RotateParentLink(ctx context.Context, actorID, studentID string) (string, ParentLink, error) {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return "", ParentLink{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := ensureStudentExistsTx(ctx, tx, studentID); err != nil {
+		return "", ParentLink{}, err
+	}
+	secret, err := parentLinkSecret()
+	if err != nil {
+		return "", ParentLink{}, err
+	}
+	days, err := parentLinkDaysTx(ctx, tx)
+	if err != nil {
+		return "", ParentLink{}, err
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE parent_links SET revoked_at = ?, token_raw = ''
 		WHERE student_id = ? AND revoked_at IS NULL
 	`, nowStr, studentID); err != nil {
 		return "", ParentLink{}, err
 	}
-
-	rawBytes := make([]byte, 24)
-	if _, err := rand.Read(rawBytes); err != nil {
+	rawToken, link, err := insertPermanentParentLinkTx(ctx, tx, secret, studentID, days)
+	if err != nil {
 		return "", ParentLink{}, err
 	}
-	rawToken := hex.EncodeToString(rawBytes)
-	id := newID()
-	expStr := now.Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO parent_links (id, student_id, token_hash, token_raw, expires_at, created_at)
-		VALUES (?, ?, ?, '', ?, ?)
-	`, id, studentID, hashToken(rawToken), expStr, nowStr); err != nil {
+	if err := logAudit(tx, actorID, "ROTATE_PARENT_LINK", link.ID, "Mengganti tautan orang tua untuk siswa "+studentName(tx, studentID)); err != nil {
 		return "", ParentLink{}, err
 	}
-	if err := logAudit(tx, actorID, "CREATE_PARENT_LINK", id, "Membuat tautan orang tua untuk siswa "+studentName(tx, studentID)); err != nil {
+	if err := tx.Commit(); err != nil {
 		return "", ParentLink{}, err
 	}
-	return rawToken, ParentLink{ID: id, StudentID: studentID, Token: rawToken, ExpiresAt: expStr, CreatedAt: nowStr}, nil
+	return rawToken, link, nil
 }
 
 func (s *SQLiteStore) ListParentLinks(ctx context.Context) ([]ParentLink, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT pl.id, pl.student_id, st.name, st.guardian_name, pl.expires_at, pl.revoked_at, pl.created_at
+		SELECT pl.id, pl.student_id, st.name, st.guardian_name, pl.version, pl.expires_at, pl.revoked_at, pl.created_at
 		FROM parent_links pl
 		JOIN students st ON st.id = pl.student_id
 		ORDER BY pl.revoked_at IS NOT NULL ASC, pl.created_at DESC
@@ -530,7 +680,7 @@ func (s *SQLiteStore) ListParentLinks(ctx context.Context) ([]ParentLink, error)
 	var out []ParentLink
 	for rows.Next() {
 		var l ParentLink
-		if err := rows.Scan(&l.ID, &l.StudentID, &l.StudentName, &l.GuardianName, &l.ExpiresAt, &l.RevokedAt, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.StudentID, &l.StudentName, &l.GuardianName, &l.Version, &l.ExpiresAt, &l.RevokedAt, &l.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -587,9 +737,29 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 	}
 	var studentID, expiresAtStr string
 	var revokedAt sql.NullString
-	err := s.db.QueryRowContext(ctx, `
-		SELECT student_id, expires_at, revoked_at FROM parent_links WHERE token_hash = ?
-	`, hashToken(rawToken)).Scan(&studentID, &expiresAtStr, &revokedAt)
+	var err error
+	parts := strings.Split(rawToken, ".")
+	_, versionErr := strconv.Atoi(parts[min(1, len(parts)-1)])
+	if len(parts) == 3 && parts[0] != "" && versionErr == nil {
+		// Permanent-format token: secret is required to validate it.
+		secret, serr := parentLinkSecret()
+		if serr != nil {
+			return ParentPortalData{}, serr
+		}
+		sid, version, ok := parsePermanentParentToken(secret, rawToken)
+		if !ok {
+			return ParentPortalData{}, domain.NewBusinessError("Tautan tidak ditemukan.")
+		}
+		err = s.db.QueryRowContext(ctx, `
+			SELECT student_id, expires_at, revoked_at FROM parent_links
+			WHERE student_id = ? AND version = ? AND token_hash = ?
+		`, sid, version, hashToken(rawToken)).Scan(&studentID, &expiresAtStr, &revokedAt)
+	} else {
+		// Legacy random token fallback: hash lookup as before.
+		err = s.db.QueryRowContext(ctx, `
+			SELECT student_id, expires_at, revoked_at FROM parent_links WHERE token_hash = ?
+		`, hashToken(rawToken)).Scan(&studentID, &expiresAtStr, &revokedAt)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return ParentPortalData{}, domain.NewBusinessError("Tautan tidak ditemukan.")
 	}

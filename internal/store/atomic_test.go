@@ -10,6 +10,7 @@ import (
 func setupStore(t *testing.T) (*SQLiteStore, User, User) {
 	t.Helper()
 	t.Setenv("OWNER_PASSWORD", "owner-password-123")
+	t.Setenv("PARENT_LINK_SECRET", "test-parent-link-secret-0123456789")
 	st, err := NewSQLiteStore(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)

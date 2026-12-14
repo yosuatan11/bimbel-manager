@@ -286,6 +286,7 @@ CREATE TABLE IF NOT EXISTS parent_links (
 	student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
 	token_hash TEXT NOT NULL UNIQUE,
 	token_raw TEXT NOT NULL DEFAULT '',
+	version INTEGER NOT NULL DEFAULT 1,
 	expires_at TEXT NOT NULL,
 	revoked_at TEXT,
 	created_at TEXT NOT NULL
@@ -335,6 +336,36 @@ CREATE INDEX IF NOT EXISTS idx_teacher_availability_teacher ON teacher_availabil
 	// Safe additive column migration for existing databases
 	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN bank_info TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE parent_links ADD COLUMN token_raw TEXT NOT NULL DEFAULT ''`)
+	// Permanent parent links: version column (idempotent migration).
+	{
+		rows, err := s.db.Query(`PRAGMA table_info(parent_links)`)
+		if err != nil {
+			return fmt.Errorf("inspect parent_links: %w", err)
+		}
+		hasVersion := false
+		for rows.Next() {
+			var cid int
+			var name, typ string
+			var notNull, pk int
+			var dflt any
+			if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if name == "version" {
+				hasVersion = true
+			}
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if !hasVersion {
+			if _, err := s.db.Exec(`ALTER TABLE parent_links ADD COLUMN version INTEGER NOT NULL DEFAULT 1`); err != nil {
+				return fmt.Errorf("add parent_links.version: %w", err)
+			}
+		}
+	}
 
 	// One-time security migration (user_version 0 -> 1):
 	// - hash existing plaintext session tokens in place (cookies keep working)

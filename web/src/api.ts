@@ -156,6 +156,7 @@ export interface ParentLink {
   studentName?: string
   guardianName?: string
   token?: string
+  version: number
   expiresAt: string
   revokedAt: string | null
   createdAt: string
@@ -352,6 +353,8 @@ export const api = {
   parentLinks: () => req<ParentLink[]>('/api/parent-links'),
   createParentLink: (studentId: string) =>
     req<{ token: string; link: ParentLink }>(`/api/students/${studentId}/parent-links`, { method: 'POST' }),
+  rotateParentLink: (studentId: string) =>
+    req<{ token: string; link: ParentLink }>(`/api/students/${studentId}/parent-link/rotate`, { method: 'POST' }),
   revokeParentLink: (linkId: string) => req(`/api/parent-links/${linkId}/revoke`, { method: 'POST' }),
   parentPortal: (token: string) =>
     req<{ bimbelName: string; student: Student; cycles: Cycle[]; reports: Report[]; expiresAt: string }>(`/api/p/${token}`),
