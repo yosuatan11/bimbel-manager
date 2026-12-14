@@ -38,7 +38,7 @@ import {
   Student,
   User,
 } from './api'
-import { Badge, Button, fmtNum, Input, NumberInput, PageHeader, Panel, Select, WIB_TZ, wibTodayYMD } from './components/ui'
+import { Badge, Button, fmtNum, Input, NumberInput, PageHeader, Panel, Select, WIB_TZ, wibDateKey, wibTodayYMD } from './components/ui'
 import { DashboardHome } from './components/DashboardHome'
 import { DateTimePicker } from './components/DateTimePicker'
 
@@ -176,6 +176,7 @@ export default function App() {
   const [reportFilter, setReportFilter] = useState<'ALL' | 'SUBMITTED' | 'APPROVED' | 'DRAFT'>('ALL')
   const [lessonFilter, setLessonFilter] = useState<'ALL' | 'SCHEDULED' | 'COMPLETED'>('ALL')
   const [lessonQuery, setLessonQuery] = useState('')
+  const [lessonTeacherFilter, setLessonTeacherFilter] = useState('')
   const [studentQuery, setStudentQuery] = useState('')
   const [invoiceFormErr, setInvoiceFormErr] = useState('')
   const [lessonFormErr, setLessonFormErr] = useState('')
@@ -242,46 +243,53 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [toast])
 
-  const refreshAll = useCallback(async () => {
+  type RefreshKey =
+    | 'summary' | 'settings' | 'students' | 'cycles' | 'teachers' | 'classes' | 'packages'
+    | 'lessons' | 'availability' | 'reports' | 'fees' | 'payouts' | 'invoices' | 'parentLinks' | 'audit'
+  // Refresh parsial: hanya kelompok data terkait aksi yang dimuat ulang.
+  // refreshAll (semua) tetap dipakai untuk aksi kompleks: wizard, finish sesi, tandai lunas.
+  const runRefresh = useCallback(async (only: RefreshKey[] | null) => {
     const seq = ++refreshSeqRef.current
-    setLoadingData(true)
+    if (!only) setLoadingData(true)
     try {
-      type Task<T> = { label: string; run: () => Promise<T>; apply: (v: T) => void }
+      type Task<T> = { key: RefreshKey; label: string; run: () => Promise<T>; apply: (v: T) => void }
       const tasks: Array<Task<unknown>> = [
-        { label: 'ringkasan', run: () => api.dashboard(), apply: (v) => setSummary(v as DashboardSummary) },
-        { label: 'pengaturan', run: () => api.settings(), apply: (v) => setSettings(v as Settings) },
-        { label: 'siswa', run: () => api.students(), apply: (v) => setStudents((v as Student[]) || []) },
-        { label: 'paket', run: () => api.cycles(), apply: (v) => setCycles((v as Cycle[]) || []) },
-        { label: 'guru', run: () => api.users(), apply: (v) => setTeachers((v as User[]) || []) },
-        { label: 'kelas', run: () => api.classes(), apply: (v) => setClasses((v as ClassGroup[]) || []) },
-        { label: 'pilihan paket', run: () => api.packages(), apply: (v) => setPackages((v as PackageTemplate[]) || []) },
-        { label: 'jadwal', run: () => api.lessons(), apply: (v) => setLessons((v as Lesson[]) || []) },
+        { key: 'summary', label: 'ringkasan', run: () => api.dashboard(), apply: (v) => setSummary(v as DashboardSummary) },
+        { key: 'settings', label: 'pengaturan', run: () => api.settings(), apply: (v) => setSettings(v as Settings) },
+        { key: 'students', label: 'siswa', run: () => api.students(), apply: (v) => setStudents((v as Student[]) || []) },
+        { key: 'cycles', label: 'paket', run: () => api.cycles(), apply: (v) => setCycles((v as Cycle[]) || []) },
+        { key: 'teachers', label: 'guru', run: () => api.users(), apply: (v) => setTeachers((v as User[]) || []) },
+        { key: 'classes', label: 'kelas', run: () => api.classes(), apply: (v) => setClasses((v as ClassGroup[]) || []) },
+        { key: 'packages', label: 'pilihan paket', run: () => api.packages(), apply: (v) => setPackages((v as PackageTemplate[]) || []) },
+        { key: 'lessons', label: 'jadwal', run: () => api.lessons(), apply: (v) => setLessons((v as Lesson[]) || []) },
         {
+          key: 'availability',
           label: 'jadwal kosong',
           run: () => api.availability(),
           apply: (v) => setAvailability((v as AvailabilitySlot[]) || []),
         },
-        { label: 'laporan', run: () => api.reports(), apply: (v) => setReports((v as Report[]) || []) },
-        { label: 'honor', run: () => api.fees(), apply: (v) => setFees((v as Fee[]) || []) },
-        { label: 'pembayaran honor', run: () => api.payouts(), apply: (v) => setPayouts((v as Payout[]) || []) },
+        { key: 'reports', label: 'laporan', run: () => api.reports(), apply: (v) => setReports((v as Report[]) || []) },
+        { key: 'fees', label: 'honor', run: () => api.fees(), apply: (v) => setFees((v as Fee[]) || []) },
+        { key: 'payouts', label: 'pembayaran honor', run: () => api.payouts(), apply: (v) => setPayouts((v as Payout[]) || []) },
       ]
       if (user?.role === 'OWNER') {
         tasks.push(
-          { label: 'tagihan', run: () => api.invoices(), apply: (v) => setInvoices((v as Invoice[]) || []) },
-          { label: 'tautan wali', run: () => api.parentLinks(), apply: (v) => setParentLinks((v as ParentLink[]) || []) },
-          { label: 'audit', run: () => api.audit(), apply: (v) => setAuditEvents((v as AuditEvent[]) || []) },
+          { key: 'invoices', label: 'tagihan', run: () => api.invoices(), apply: (v) => setInvoices((v as Invoice[]) || []) },
+          { key: 'parentLinks', label: 'tautan wali', run: () => api.parentLinks(), apply: (v) => setParentLinks((v as ParentLink[]) || []) },
+          { key: 'audit', label: 'audit', run: () => api.audit(), apply: (v) => setAuditEvents((v as AuditEvent[]) || []) },
         )
-      } else {
+      } else if (!only) {
         setInvoices([])
         setParentLinks([])
         setAuditEvents([])
       }
-      const results = await Promise.allSettled(tasks.map((t) => t.run()))
+      const activeTasks = only ? tasks.filter((t) => only.includes(t.key)) : tasks
+      const results = await Promise.allSettled(activeTasks.map((t) => t.run()))
       if (seq !== refreshSeqRef.current) return
       const failed: string[] = []
       results.forEach((r, i) => {
-        if (r.status === 'fulfilled') tasks[i].apply(r.value)
-        else failed.push(tasks[i].label)
+        if (r.status === 'fulfilled') activeTasks[i].apply(r.value)
+        else failed.push(activeTasks[i].label)
       })
       if (failed.length > 0) {
         setLoadError(`Sebagian data gagal dimuat (${failed.join(', ')}). Data lain tetap diperbarui.`)
@@ -292,6 +300,8 @@ export default function App() {
       if (seq === refreshSeqRef.current) setLoadingData(false)
     }
   }, [user?.role])
+  const refreshAll = useCallback(() => runRefresh(null), [runRefresh])
+  const refreshSome = useCallback((keys: RefreshKey[]) => runRefresh(keys), [runRefresh])
 
   useEffect(() => {
     api
@@ -545,7 +555,7 @@ export default function App() {
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
             />
-            <Button type="submit" className="w-full mt-1" disabled={!!busy.login}>
+            <Button type="submit" className="w-full mt-1" disabled={!!busy.login} loading={!!busy.login}>
               {busy.login ? 'Memproses…' : 'Masuk'}
             </Button>
           </form>
@@ -668,7 +678,7 @@ export default function App() {
     const res = await api.createParentLink(studentId)
     setGeneratedLink(`/p/${res.token}`)
     setPendingWaUrl('')
-    refreshAll()
+    refreshSome(['parentLinks','audit'])
     return res.token
   }
 
@@ -697,6 +707,12 @@ export default function App() {
     }
   }
 
+  const remindInvoiceWA = (inv: Invoice) => {
+    if (!inv.guardianPhone) return
+    const text = `Halo ${inv.guardianName || 'Bapak/Ibu'}, kami dari Bimbel Agape ingin mengingatkan tagihan ${inv.invoiceNo} untuk ${inv.studentName || 'siswa'} sebesar ${rp(inv.amount)} dengan jatuh tempo ${fmtShortDate(inv.dueDate)}. Mohon konfirmasinya bila sudah melakukan pembayaran. Terima kasih.`
+    window.open(waUrl(inv.guardianPhone, text), '_blank', 'noopener,noreferrer')
+  }
+
   const sendInvoiceWA = (inv: Invoice) => {
     const doSend = async () => {
       // Buka tab kosong selagi masih dalam konteks klik agar tidak diblokir popup blocker.
@@ -715,7 +731,7 @@ export default function App() {
           setPendingWaUrl(waUrl(inv.guardianPhone, text))
           notify('Popup diblokir browser; klik tombol Kirim via WhatsApp di atas')
         }
-        refreshAll()
+        refreshSome(['parentLinks','audit'])
       } catch (e: unknown) {
         waTab?.close()
         setErr(errMsg(e, 'Gagal menyiapkan tautan tagihan'))
@@ -954,11 +970,6 @@ export default function App() {
               </div>
             </div>
           )}
-          {err && !loadError && (
-            <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-[13px] px-4 py-3 rounded-2xl">
-              {err}
-            </div>
-          )}
 
           {/* DASHBOARD */}
           {tab === 'dashboard' && summary && (
@@ -1063,7 +1074,7 @@ export default function App() {
                         })
                         notify('Tagihan berhasil diterbitkan')
                         setShowCreate(false)
-                        refreshAll()
+                        refreshSome(['invoices','summary','audit'])
                       } catch (ex: unknown) {
                         setInvoiceFormErr(errMsg(ex, 'Gagal membuat tagihan'))
                       }
@@ -1107,7 +1118,7 @@ export default function App() {
                       <Button type="button" variant="secondary" onClick={() => setShowCreate(false)}>
                         Batal
                       </Button>
-                      <Button type="submit" disabled={!!busy.createInvoice}>
+                      <Button type="submit" disabled={!!busy.createInvoice} loading={!!busy.createInvoice}>
                         {busy.createInvoice ? 'Memproses…' : 'Terbitkan Tagihan'}
                       </Button>
                     </div>
@@ -1168,7 +1179,7 @@ export default function App() {
                                           run: async () => {
                                             await api.cancelInvoice(inv.id)
                                             notify(`Tagihan ${inv.invoiceNo} dibatalkan`)
-                                            refreshAll()
+                                            refreshSome(['invoices','summary','audit'])
                                           },
                                         })
                                       }}
@@ -1180,7 +1191,7 @@ export default function App() {
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  disabled={!!busy[`link-${inv.studentId}`]}
+                                  disabled={!!busy[`link-${inv.studentId}`]} loading={!!busy[`link-${inv.studentId}`]}
                                   onClick={() => requestParentLink(inv.studentId, inv.studentName || 'Siswa')}
                                 >
                                   <Link2 size={13} /> Tautan Wali
@@ -1193,6 +1204,15 @@ export default function App() {
                                     className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-[#EAF3EE] text-[#316e4d] hover:bg-[#dcebe3] cursor-pointer"
                                   >
                                     Kirim Tagihan
+                                  </button>
+                                )}
+                                {inv.status === 'UNPAID' && inv.guardianPhone && (
+                                  <button
+                                    type="button"
+                                    onClick={() => remindInvoiceWA(inv)}
+                                    className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-white border border-[#dce3df] text-[#316e4d] hover:bg-[#EAF3EE] cursor-pointer"
+                                  >
+                                    Ingatkan via WA
                                   </button>
                                 )}
                               </td>
@@ -1238,7 +1258,7 @@ export default function App() {
                                       run: async () => {
                                         await api.cancelInvoice(inv.id)
                                         notify(`Tagihan ${inv.invoiceNo} dibatalkan`)
-                                        refreshAll()
+                                        refreshSome(['invoices','summary','audit'])
                                       },
                                     })
                                   }}
@@ -1250,7 +1270,7 @@ export default function App() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              disabled={!!busy[`link-${inv.studentId}`]}
+                              disabled={!!busy[`link-${inv.studentId}`]} loading={!!busy[`link-${inv.studentId}`]}
                               onClick={() => requestParentLink(inv.studentId, inv.studentName || 'Siswa')}
                             >
                               <Link2 size={13} /> Tautan Wali
@@ -1263,6 +1283,15 @@ export default function App() {
                                 className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-[#EAF3EE] text-[#316e4d] hover:bg-[#dcebe3] cursor-pointer"
                               >
                                 Kirim Tagihan
+                              </button>
+                            )}
+                            {inv.status === 'UNPAID' && inv.guardianPhone && (
+                              <button
+                                type="button"
+                                onClick={() => remindInvoiceWA(inv)}
+                                className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-white border border-[#dce3df] text-[#316e4d] hover:bg-[#EAF3EE] cursor-pointer"
+                              >
+                                Ingatkan via WA
                               </button>
                             )}
                           </div>
@@ -1301,7 +1330,7 @@ export default function App() {
                             notify(`Pembayaran honor dicatat: ${rp(po.amount)}`)
                             setSelectedFeeIds([])
                             setPayoutTeacherId('')
-                            refreshAll()
+                            refreshSome(['fees','payouts','summary','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal membuat pembayaran honor'))
                           }
@@ -1476,7 +1505,7 @@ export default function App() {
                           })
                           notify('Siswa berhasil ditambahkan')
                           form.reset()
-                          refreshAll()
+                          refreshSome(['students','summary','audit'])
                         } catch (ex: unknown) {
                           setErr(errMsg(ex, 'Gagal menambah siswa'))
                         }
@@ -1497,7 +1526,7 @@ export default function App() {
                         <Input name="guardianName" label="Nama Wali *" required />
                         <Input name="guardianPhone" label="No. HP Wali *" type="tel" inputMode="tel" required />
                       </div>
-                      <Button type="submit" disabled={!!busy.createStudent}>{busy.createStudent ? 'Menyimpan…' : 'Simpan Siswa'}</Button>
+                      <Button type="submit" disabled={!!busy.createStudent} loading={!!busy.createStudent}>{busy.createStudent ? 'Menyimpan…' : 'Simpan Siswa'}</Button>
                     </form>
                   </Panel>
 
@@ -1550,7 +1579,7 @@ export default function App() {
                               notify('Paket belajar dibuat')
                             }
                             form.reset()
-                            refreshAll()
+                            refreshSome(['cycles','invoices','summary','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal membuat paket'))
                           }
@@ -1590,7 +1619,7 @@ export default function App() {
                           <span>Sekaligus terbitkan tagihan wali</span>
                         </label>
                       )}
-                      <Button type="submit" disabled={!!busy.createCycle}>{busy.createCycle ? 'Menyimpan…' : 'Simpan Paket'}</Button>
+                      <Button type="submit" disabled={!!busy.createCycle} loading={!!busy.createCycle}>{busy.createCycle ? 'Menyimpan…' : 'Simpan Paket'}</Button>
                     </form>
                   </Panel>
                 </div>
@@ -1617,7 +1646,7 @@ export default function App() {
                         })
                         notify('Data siswa diperbarui')
                         setEditingStudent(null)
-                        refreshAll()
+                        refreshSome(['students','cycles','invoices'])
                       } catch (ex: unknown) {
                         setErr(errMsg(ex, 'Gagal memperbarui siswa'))
                       }
@@ -1772,7 +1801,7 @@ export default function App() {
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  disabled={!!busy[`link-${s.id}`]}
+                                  disabled={!!busy[`link-${s.id}`]} loading={!!busy[`link-${s.id}`]}
                                   onClick={() => requestParentLink(s.id, s.name)}
                                 >
                                   <Link2 size={13} /> Buat Tautan
@@ -1817,7 +1846,7 @@ export default function App() {
                             <Button
                               size="sm"
                               variant="secondary"
-                              disabled={!!busy[`link-${s.id}`]}
+                              disabled={!!busy[`link-${s.id}`]} loading={!!busy[`link-${s.id}`]}
                               onClick={() => requestParentLink(s.id, s.name)}
                             >
                               <Link2 size={13} /> Tautan
@@ -1915,7 +1944,7 @@ export default function App() {
                                   <Button
                                     size="sm"
                                     variant="secondary"
-                                    disabled={!!busy[`link-${pl.studentId}`]}
+                                    disabled={!!busy[`link-${pl.studentId}`]} loading={!!busy[`link-${pl.studentId}`]}
                                     onClick={() => requestParentLink(pl.studentId, pl.studentName || 'Siswa')}
                                   >
                                     Buat Baru
@@ -1933,7 +1962,7 @@ export default function App() {
                                         run: async () => {
                                           await api.revokeParentLink(pl.id)
                                           notify(`Tautan wali ${pl.studentName} dicabut`)
-                                          refreshAll()
+                                          refreshSome(['parentLinks','audit'])
                                         },
                                       })
                                     }}
@@ -1984,7 +2013,7 @@ export default function App() {
                           })
                           notify('Kelas ditambahkan')
                           form.reset()
-                          refreshAll()
+                          refreshSome(['classes','audit'])
                         } catch (ex: unknown) {
                           setErr(errMsg(ex, 'Gagal menambah kelas'))
                         }
@@ -2001,7 +2030,7 @@ export default function App() {
                         </Select>
                         <Input name="location" label="Lokasi / Ruang" required />
                       </div>
-                      <Button type="submit" disabled={!!busy.createClass}>{busy.createClass ? 'Menyimpan…' : 'Simpan Kelas'}</Button>
+                      <Button type="submit" disabled={!!busy.createClass} loading={!!busy.createClass}>{busy.createClass ? 'Menyimpan…' : 'Simpan Kelas'}</Button>
                     </form>
                   </Panel>
                   <Panel title="Tambah Pilihan Paket">
@@ -2030,7 +2059,7 @@ export default function App() {
                           })
                           notify('Pilihan paket ditambahkan')
                           form.reset()
-                          refreshAll()
+                          refreshSome(['packages','audit'])
                         } catch (ex: unknown) {
                           setErr(errMsg(ex, 'Gagal menambah paket'))
                         }
@@ -2047,7 +2076,7 @@ export default function App() {
                         <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" required />
                         <NumberInput name="total" label="Jumlah Pertemuan" placeholder="4" required />
                       </div>
-                      <Button type="submit" disabled={!!busy.createPackage}>{busy.createPackage ? 'Menyimpan…' : 'Simpan Paket'}</Button>
+                      <Button type="submit" disabled={!!busy.createPackage} loading={!!busy.createPackage}>{busy.createPackage ? 'Menyimpan…' : 'Simpan Paket'}</Button>
                     </form>
                   </Panel>
                 </div>
@@ -2153,7 +2182,7 @@ export default function App() {
                                 )
                                 setSelectedMemberIds([])
                                 openClassMembers(selectedClass.cls)
-                                refreshAll()
+                                refreshSome(['classes','audit'])
                               } catch (ex: unknown) {
                                 setErr(errMsg(ex, 'Gagal menambah anggota kelas'))
                               }
@@ -2188,7 +2217,7 @@ export default function App() {
                                       await api.removeClassMember(selectedClass.cls.id, m.studentId)
                                       notify('Anggota dikeluarkan dari kelas')
                                       openClassMembers(selectedClass.cls)
-                                      refreshAll()
+                                      refreshSome(['classes','audit'])
                                     },
                                   })
                                 }}
@@ -2241,7 +2270,7 @@ export default function App() {
                                 <Button
                                   size="sm"
                                   variant={p.active ? 'danger' : 'secondary'}
-                                  disabled={!!busy[`togglePackage-${p.id}`]}
+                                  disabled={!!busy[`togglePackage-${p.id}`]} loading={!!busy[`togglePackage-${p.id}`]}
                                   onClick={() => {
                                     setConfirmErr('')
                                     setConfirmAction({
@@ -2264,7 +2293,7 @@ export default function App() {
                                             ? `Pilihan paket ${p.name} dinonaktifkan`
                                             : `Pilihan paket ${p.name} diaktifkan`,
                                         )
-                                        refreshAll()
+                                        refreshSome(['packages','audit'])
                                       },
                                     })
                                   }}
@@ -2408,7 +2437,7 @@ export default function App() {
                         setLessonWarnings(res.warnings || [])
                         setLessonCycleIds([])
                         setShowCreate(false)
-                        refreshAll()
+                        refreshSome(['lessons','summary','audit'])
                       } catch (ex: unknown) {
                         setLessonFormErr(errMsg(ex, 'Gagal membuat jadwal'))
                       }
@@ -2595,7 +2624,7 @@ export default function App() {
                       >
                         Batal
                       </Button>
-                      <Button type="submit" disabled={!!busy.createLesson}>
+                      <Button type="submit" disabled={!!busy.createLesson} loading={!!busy.createLesson}>
                         {busy.createLesson ? 'Menyimpan…' : 'Simpan Jadwal'}
                       </Button>
                     </div>
@@ -2616,6 +2645,21 @@ export default function App() {
                         placeholder="Cari sesi / guru..."
                         className="h-8 px-2.5 bg-[#F8FAF9] border border-[#E3E8E5] rounded-lg text-xs w-36 sm:w-44"
                       />
+                      <select
+                        value={lessonTeacherFilter}
+                        onChange={(e) => setLessonTeacherFilter(e.target.value)}
+                        aria-label="Filter guru"
+                        className="h-8 px-2.5 bg-[#F8FAF9] border border-[#E3E8E5] rounded-lg text-xs"
+                      >
+                        <option value="">Semua Guru</option>
+                        {teachers
+                          .filter((t) => t.active)
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                      </select>
                       <SubTabBar
                         items={[
                           { id: 'ALL', label: 'Semua' },
@@ -2632,13 +2676,17 @@ export default function App() {
                     {lessons
                       .filter((l) => {
                         if (lessonFilter !== 'ALL' && l.status !== lessonFilter) return false
+                        if (lessonTeacherFilter && l.teacherId !== lessonTeacherFilter) return false
                         const lq = lessonQuery.trim().toLowerCase()
                         return !lq || l.title.toLowerCase().includes(lq) || (l.teacherName || '').toLowerCase().includes(lq)
                       })
                       .map((l) => (
                       <div key={l.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
                         <div>
-                          <p className="text-[13.5px] font-semibold">{l.title}</p>
+                          <p className="text-[13.5px] font-semibold flex items-center gap-2">
+                            {l.title}
+                            {wibDateKey(l.startsAt) === wibTodayYMD() && <Badge tone="warn">Hari ini</Badge>}
+                          </p>
                           <p className="text-xs text-[#65716c] tabular">
                             {fmtDate(l.startsAt)} · {l.teacherName} · {l.location}
                           </p>
@@ -2693,7 +2741,7 @@ export default function App() {
                                 await api.cancelLesson(selectedLesson.lesson.id, 'Dibatalkan oleh pemilik')
                                 notify('Sesi dibatalkan')
                                 openLesson(selectedLesson.lesson.id)
-                                refreshAll()
+                                refreshSome(['lessons','summary','audit'])
                               },
                             })
                           }}
@@ -2730,7 +2778,7 @@ export default function App() {
                             setLessonWarnings(res.warnings || [])
                             setEditLessonOpen(false)
                             await openLesson(selectedLesson.lesson.id)
-                            refreshAll()
+                            refreshSome(['lessons','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal mengubah jadwal'))
                           }
@@ -2776,7 +2824,7 @@ export default function App() {
                           <Button type="button" variant="secondary" onClick={() => setEditLessonOpen(false)}>
                             Batal
                           </Button>
-                          <Button type="submit" disabled={!!busy.editLesson}>
+                          <Button type="submit" disabled={!!busy.editLesson} loading={!!busy.editLesson}>
                             {busy.editLesson ? 'Menyimpan…' : 'Simpan Perubahan'}
                           </Button>
                         </div>
@@ -3033,7 +3081,7 @@ export default function App() {
                             await api.addParticipant(selectedLesson.lesson.id, cid)
                             notify('Peserta ditambahkan ke sesi')
                             openLesson(selectedLesson.lesson.id)
-                            refreshAll()
+                            refreshSome(['lessons'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal menambah peserta'))
                           }
@@ -3061,7 +3109,7 @@ export default function App() {
                               </option>
                             ))}
                         </select>
-                        <Button size="sm" type="submit" disabled={!!busy.addParticipant}>
+                        <Button size="sm" type="submit" disabled={!!busy.addParticipant} loading={!!busy.addParticipant}>
                           {busy.addParticipant ? '…' : 'Tambah'}
                         </Button>
                       </form>
@@ -3230,7 +3278,7 @@ export default function App() {
                           </span>
                           <Button
                             type="button"
-                            disabled={!!busy.saveAvailability}
+                            disabled={!!busy.saveAvailability} loading={!!busy.saveAvailability}
                             onClick={() => {
                               setAvailErr('')
                               for (const slot of availDraft) {
@@ -3258,7 +3306,7 @@ export default function App() {
                                   if (Array.isArray(saved)) setAvailability(saved)
                                   setAvailDirty(false)
                                   notify('Jadwal kosong tersimpan')
-                                  refreshAll()
+                                  refreshSome(['availability','audit'])
                                 } catch (ex: unknown) {
                                   setAvailErr(errMsg(ex, 'Gagal menyimpan jadwal kosong'))
                                 }
@@ -3346,7 +3394,7 @@ export default function App() {
                                 </Button>
                                 <Button
                                   size="sm"
-                                  disabled={!!busy[`submitReport-${r.id}`]}
+                                  disabled={!!busy[`submitReport-${r.id}`]} loading={!!busy[`submitReport-${r.id}`]}
                                   onClick={() => {
                                     setConfirmErr('')
                                     setConfirmAction({
@@ -3356,7 +3404,7 @@ export default function App() {
                                       run: async () => {
                                         await api.submitReport(r.id)
                                         notify('Laporan diajukan untuk review')
-                                        refreshAll()
+                                        refreshSome(['reports','summary'])
                                       },
                                     })
                                   }}
@@ -3369,7 +3417,7 @@ export default function App() {
                               <>
                                 <Button
                                   size="sm"
-                                  disabled={!!busy[`approveReport-${r.id}`]}
+                                  disabled={!!busy[`approveReport-${r.id}`]} loading={!!busy[`approveReport-${r.id}`]}
                                   onClick={() => {
                                     setConfirmErr('')
                                     setConfirmAction({
@@ -3379,7 +3427,7 @@ export default function App() {
                                       run: async () => {
                                         await api.reviewReport(r.id, 'APPROVED', 'Disetujui')
                                         notify('Laporan disetujui & tampil di portal orang tua')
-                                        refreshAll()
+                                        refreshSome(['reports','fees','summary','audit'])
                                       },
                                     })
                                   }}
@@ -3504,7 +3552,7 @@ export default function App() {
                         bankInfo: String(fd.get('bankInfo')),
                       })
                       notify('Pengaturan disimpan')
-                      refreshAll()
+                      refreshSome(['settings','audit'])
                     } catch (ex: unknown) {
                       setErr(errMsg(ex, 'Gagal menyimpan pengaturan'))
                     }
@@ -3562,7 +3610,7 @@ export default function App() {
                     </label>
                   </div>
                   <div className="md:col-span-2">
-                    <Button type="submit" disabled={!!busy.settings}>
+                    <Button type="submit" disabled={!!busy.settings} loading={!!busy.settings}>
                       {busy.settings ? 'Menyimpan…' : 'Simpan Pengaturan'}
                     </Button>
                   </div>
@@ -3603,7 +3651,7 @@ export default function App() {
                             })
                             notify('Guru berhasil ditambahkan')
                             setShowCreate(false)
-                            refreshAll()
+                            refreshSome(['teachers','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal menambah guru'))
                           }
@@ -3620,7 +3668,7 @@ export default function App() {
                           <Button type="button" variant="secondary" onClick={() => setShowCreate(false)}>
                             Batal
                           </Button>
-                          <Button type="submit" disabled={!!busy.createTeacher}>{busy.createTeacher ? 'Menyimpan…' : 'Simpan Guru'}</Button>
+                          <Button type="submit" disabled={!!busy.createTeacher} loading={!!busy.createTeacher}>{busy.createTeacher ? 'Menyimpan…' : 'Simpan Guru'}</Button>
                         </div>
                       </form>
                     </Panel>
@@ -3642,7 +3690,7 @@ export default function App() {
                             })
                             notify('Data guru diperbarui')
                             setEditingTeacher(null)
-                            refreshAll()
+                            refreshSome(['teachers','lessons','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal memperbarui guru'))
                           }
@@ -3867,7 +3915,7 @@ export default function App() {
                   <Button type="button" variant="secondary" onClick={() => setWizardOpen(false)}>
                     Batal
                   </Button>
-                  <Button type="submit" disabled={!!busy.wizard}>
+                  <Button type="submit" disabled={!!busy.wizard} loading={!!busy.wizard}>
                     {busy.wizard ? 'Memproses…' : 'Daftarkan & Buat Tautan'}
                   </Button>
                 </div>
@@ -3919,7 +3967,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setConfirmPayInv(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.payInvoice}>
+              <Button type="submit" disabled={!!busy.payInvoice} loading={!!busy.payInvoice}>
                 {busy.payInvoice ? 'Memproses…' : 'Konfirmasi Lunas'}
               </Button>
             </div>
@@ -3944,7 +3992,7 @@ export default function App() {
                 await api.reviewReport(reviseTarget.id, 'REVISION', String(fd.get('note') || '').trim())
                 notify('Laporan dikembalikan ke guru untuk revisi')
                 setReviseTarget(null)
-                refreshAll()
+                refreshSome(['reports','summary','audit'])
               } catch (ex: unknown) {
                 setModalErr(errMsg(ex, 'Gagal mengirim revisi'))
               }
@@ -3974,7 +4022,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setReviseTarget(null)}>
                 Batal
               </Button>
-              <Button type="submit" variant="danger" disabled={!!busy.reviseReport}>
+              <Button type="submit" variant="danger" disabled={!!busy.reviseReport} loading={!!busy.reviseReport}>
                 {busy.reviseReport ? 'Memproses…' : 'Kembalikan untuk Revisi'}
               </Button>
             </div>
@@ -4009,7 +4057,7 @@ export default function App() {
                   notify(`Draft laporan ${reportTarget.studentName} disimpan`)
                 }
                 setReportTarget(null)
-                refreshAll()
+                refreshSome(['reports','summary'])
                 if (selectedLesson) openLesson(selectedLesson.lesson.id)
               } catch (ex: unknown) {
                 setModalErr(errMsg(ex, 'Gagal menyimpan laporan'))
@@ -4073,7 +4121,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setReportTarget(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.saveReport}>
+              <Button type="submit" disabled={!!busy.saveReport} loading={!!busy.saveReport}>
                 {busy.saveReport ? 'Menyimpan…' : 'Simpan Laporan'}
               </Button>
             </div>
@@ -4105,7 +4153,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setPwOpen(false)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.changePw}>
+              <Button type="submit" disabled={!!busy.changePw} loading={!!busy.changePw}>
                 {busy.changePw ? 'Menyimpan…' : 'Simpan'}
               </Button>
             </div>
@@ -4123,13 +4171,13 @@ export default function App() {
               <div className="text-xs bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-lg">{confirmErr}</div>
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="secondary" disabled={!!busy.confirmAction} onClick={() => setConfirmAction(null)}>
+              <Button type="button" variant="secondary" disabled={!!busy.confirmAction} loading={!!busy.confirmAction} onClick={() => setConfirmAction(null)}>
                 Batal
               </Button>
               <Button
                 type="button"
                 variant={confirmAction.danger ? 'danger' : 'primary'}
-                disabled={!!busy.confirmAction}
+                disabled={!!busy.confirmAction} loading={!!busy.confirmAction}
                 onClick={() =>
                   withBusy('confirmAction', async () => {
                     try {
@@ -4174,7 +4222,7 @@ export default function App() {
                       : `Paket ${renewTarget.studentName} diperpanjang`,
                   )
                   setRenewTarget(null)
-                  refreshAll()
+                  refreshSome(['cycles','invoices','summary','audit'])
                 } catch (ex: unknown) {
                   setModalErr(errMsg(ex, 'Gagal memperpanjang paket'))
                 }
@@ -4208,7 +4256,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setRenewTarget(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.renewCycle}>
+              <Button type="submit" disabled={!!busy.renewCycle} loading={!!busy.renewCycle}>
                 {busy.renewCycle ? 'Memproses…' : 'Perpanjang Paket'}
               </Button>
             </div>
@@ -4236,7 +4284,7 @@ export default function App() {
                   notify('Sesi berhasil diduplikat')
                   setLessonWarnings(res.warnings || [])
                   setDuplicateTarget(null)
-                  refreshAll()
+                  refreshSome(['lessons','summary','audit'])
                   if (res.lesson?.id) openLesson(res.lesson.id)
                 } catch (ex: unknown) {
                   setModalErr(errMsg(ex, 'Gagal menduplikat sesi'))
@@ -4265,7 +4313,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setDuplicateTarget(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.duplicateLesson}>
+              <Button type="submit" disabled={!!busy.duplicateLesson} loading={!!busy.duplicateLesson}>
                 {busy.duplicateLesson ? 'Memproses…' : 'Duplikat Sesi'}
               </Button>
             </div>
@@ -4309,7 +4357,7 @@ export default function App() {
                   })
                   notify(`Pilihan paket ${name} diperbarui`)
                   setEditingPackage(null)
-                  refreshAll()
+                  refreshSome(['packages','audit'])
                 } catch (ex: unknown) {
                   setModalErr(errMsg(ex, 'Gagal memperbarui pilihan paket'))
                 }
@@ -4338,7 +4386,7 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setEditingPackage(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.editPackage}>
+              <Button type="submit" disabled={!!busy.editPackage} loading={!!busy.editPackage}>
                 {busy.editPackage ? 'Menyimpan…' : 'Simpan Perubahan'}
               </Button>
             </div>
@@ -4388,11 +4436,29 @@ export default function App() {
               <Button type="button" variant="secondary" onClick={() => setConfirmPayCycle(null)}>
                 Batal
               </Button>
-              <Button type="submit" disabled={!!busy.payCycle}>
+              <Button type="submit" disabled={!!busy.payCycle} loading={!!busy.payCycle}>
                 {busy.payCycle ? 'Memproses…' : 'Konfirmasi Lunas'}
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {err && !loadError && (
+        <div
+          role="alert"
+          className="fixed bottom-64 md:bottom-52 right-4 md:right-6 z-[80] flex items-start gap-2.5 bg-[#FEF2F2] text-[#B91C1C] text-sm font-medium pl-4 pr-2 py-3 rounded-xl shadow-2xl border border-[#FECACA] max-w-[calc(100vw-2rem)] w-[min(24rem,calc(100vw-2rem))]"
+        >
+          <span aria-hidden className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#DC2626] text-white text-[11px] font-bold">!</span>
+          <span className="pt-0.5 flex-1">{err}</span>
+          <button
+            type="button"
+            aria-label="Tutup pesan error"
+            onClick={() => setErr('')}
+            className="shrink-0 rounded-lg px-2 py-0.5 text-[#B91C1C]/70 hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
+          >
+            ✕
+          </button>
         </div>
       )}
 

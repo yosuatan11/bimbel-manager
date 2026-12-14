@@ -142,8 +142,19 @@ export function DashboardHome({
         : [],
     [isOwner, unpaidInvoices],
   )
+  const lowCycles = useMemo(
+    () =>
+      cycles
+        .filter((c) => c.paidAt && c.state !== 'COMPLETED' && c.total - c.usedSlots >= 1 && c.total - c.usedSlots <= 2)
+        .sort((a, b) => a.total - a.usedSlots - (b.total - b.usedSlots))
+        .slice(0, 5),
+    [cycles],
+  )
   const actionCount =
-    overdueLessonCount + draftReports.length + (isOwner ? pendingReports.length + dueInvoices.length : 0)
+    overdueLessonCount +
+    draftReports.length +
+    lowCycles.length +
+    (isOwner ? pendingReports.length + dueInvoices.length : 0)
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -190,6 +201,7 @@ export function DashboardHome({
         <Panel title="Perlu Tindakan">
           {dueLessons.length === 0 &&
           draftReports.length === 0 &&
+          lowCycles.length === 0 &&
           (!isOwner || (pendingReports.length === 0 && dueInvoices.length === 0)) &&
           (isOwner || pendingReports.length === 0) ? (
             <p className="text-[13px] text-[#65716c]">
@@ -243,6 +255,21 @@ export function DashboardHome({
                   </Button>
                 </div>
               )}
+              {lowCycles.map((c) => (
+                <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-semibold truncate">
+                      Paket {c.studentName} hampir habis
+                    </p>
+                    <p className="text-xs text-[#65716c]">
+                      {c.name} · sisa {fmtNum(c.total - c.usedSlots)} pertemuan
+                    </p>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={() => onNavigate('students')}>
+                    Lihat Paket
+                  </Button>
+                </div>
+              ))}
               {dueInvoices.map((i) => (
                 <div key={i.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
