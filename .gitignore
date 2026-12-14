@@ -10,3 +10,14 @@ test-results/
 packages/db/generated/
 .netlify/
 *.log
+
+# Go + React rewrite (baseline 14 Des 2026)
+bimbel
+bimbel.db
+bimbel.db-shm
+bimbel.db-wal
+*.db
+*.db-shm
+*.db-wal
+web/dist/
+graphify-out/

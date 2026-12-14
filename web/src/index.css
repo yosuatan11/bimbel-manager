@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --brand: #316e4d;
+    --brand-hover: #26583d;
+    --brand-soft: #eaf3ee;
+    --bg: #f6f7f8;
+    --surface: #ffffff;
+    --surface-hover: #f4f8f5;
+    --line: #e3e8e5;
+    --line-strong: #ccd6d0;
+    --ink: #141c18;
+    --muted: #65716c;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink);
+    background-color: var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :is(a, button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}

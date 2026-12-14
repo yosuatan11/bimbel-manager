@@ -1,0 +1,1012 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"bimbel/internal/domain"
+)
+
+func (s *SQLiteStore) GetSettings(ctx context.Context) (Settings, error) {
+	var st Settings
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
+		       link_days, duration_minutes, makeup_absence_policy, bank_info, updated_at
+		FROM settings WHERE id = 'main'
+	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
+		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.UpdatedAt)
+	return st, err
+}
+
+type UpdateSettingsInput struct {
+	Name                string  `json:"name"`
+	GroupPercent        int     `json:"groupPercent"`
+	PrivatePercent      int     `json:"privatePercent"`
+	MaxMakeups          *int    `json:"maxMakeups"`
+	MinNoticeHours      *int    `json:"minNoticeHours"`
+	LinkDays            *int    `json:"linkDays"`
+	DurationMinutes     *int    `json:"durationMinutes"`
+	MakeupAbsencePolicy *string `json:"makeupAbsencePolicy"`
+	BankInfo            string  `json:"bankInfo"`
+}
+
+func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in UpdateSettingsInput) (Settings, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return Settings{}, domain.NewBusinessError("Nama bimbel wajib diisi.")
+	}
+	if in.GroupPercent < 0 || in.GroupPercent > 100 || in.PrivatePercent < 0 || in.PrivatePercent > 100 {
+		return Settings{}, domain.NewBusinessError("Persentase guru harus antara 0 sampai 100.")
+	}
+	if in.MaxMakeups != nil && (*in.MaxMakeups < 0 || *in.MaxMakeups > 100) {
+		return Settings{}, domain.NewBusinessError("Kuota pengganti tidak boleh negatif.")
+	}
+	if in.MinNoticeHours != nil && *in.MinNoticeHours < 0 {
+		return Settings{}, domain.NewBusinessError("Minimal jam kabar tidak boleh negatif.")
+	}
+	if in.LinkDays != nil && (*in.LinkDays < 1 || *in.LinkDays > 365) {
+		return Settings{}, domain.NewBusinessError("Masa berlaku tautan orang tua minimal 1 hari.")
+	}
+	if in.DurationMinutes != nil && (*in.DurationMinutes < 15 || *in.DurationMinutes > 480) {
+		return Settings{}, domain.NewBusinessError("Durasi sesi harus antara 15 sampai 480 menit.")
+	}
+	if in.MakeupAbsencePolicy != nil && *in.MakeupAbsencePolicy != "REOPEN" && *in.MakeupAbsencePolicy != "FORFEIT" {
+		return Settings{}, domain.NewBusinessError("Kebijakan absen pengganti harus REOPEN atau FORFEIT.")
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE settings
+		SET name = ?, group_percent = ?, private_percent = ?, max_makeups = ?, min_notice_hours = ?,
+		    link_days = ?, duration_minutes = ?, makeup_absence_policy = ?, bank_info = ?, updated_at = ?
+		WHERE id = 'main'
+	`, in.Name, in.GroupPercent, in.PrivatePercent, in.MaxMakeups, in.MinNoticeHours,
+		in.LinkDays, in.DurationMinutes, in.MakeupAbsencePolicy, strings.TrimSpace(in.BankInfo), now); err != nil {
+		return Settings{}, err
+	}
+	if err := logAudit(tx, actorID, "UPDATE_SETTINGS", "main", "Memperbarui pengaturan bimbel"); err != nil {
+		return Settings{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Settings{}, err
+	}
+	return s.GetSettings(ctx)
+}
+
+// --- Students ---
+
+func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Student, error) {
+	query := `
+		SELECT st.id, st.name, st.level, st.school, st.guardian_name, st.guardian_phone,
+		       st.address, st.notes, st.active, st.created_at,
+		       (SELECT COUNT(*) FROM cycles c WHERE c.student_id = st.id) AS active_cycles
+		FROM students st
+	`
+	var args []any
+	if teacherID != "" {
+		query += `
+		WHERE EXISTS (
+			SELECT 1 FROM cycles c
+			JOIN participations p ON p.cycle_id = c.id
+			JOIN lessons l ON l.id = p.lesson_id
+			WHERE c.student_id = st.id AND l.teacher_id = ?
+		)`
+		args = append(args, teacherID)
+	}
+	query += ` ORDER BY st.active DESC, st.name ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Student
+	for rows.Next() {
+		var st Student
+		var activeInt int
+		if err := rows.Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
+			&st.Address, &st.Notes, &activeInt, &st.CreatedAt, &st.ActiveCycles); err != nil {
+			return nil, err
+		}
+		st.Active = activeInt == 1
+		if teacherID != "" {
+			st.Address = ""
+			st.Notes = ""
+			st.GuardianPhone = ""
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+type StudentInput struct {
+	Name          string `json:"name"`
+	Level         string `json:"level"`
+	School        string `json:"school"`
+	GuardianName  string `json:"guardianName"`
+	GuardianPhone string `json:"guardianPhone"`
+	Address       string `json:"address"`
+	Notes         string `json:"notes"`
+	Active        *bool  `json:"active"`
+}
+
+func (s *SQLiteStore) CreateStudent(ctx context.Context, actorID string, in StudentInput) (Student, error) {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return Student{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	st, err := createStudentTx(ctx, tx, actorID, in)
+	if err != nil {
+		return Student{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Student{}, err
+	}
+	return st, nil
+}
+
+func createStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in StudentInput) (Student, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Level = strings.TrimSpace(in.Level)
+	in.GuardianName = strings.TrimSpace(in.GuardianName)
+	in.GuardianPhone = strings.TrimSpace(in.GuardianPhone)
+	if in.Name == "" || in.Level == "" || in.GuardianName == "" || in.GuardianPhone == "" {
+		return Student{}, domain.NewBusinessError("Nama siswa, jenjang, nama wali, dan nomor wali wajib diisi.")
+	}
+
+	id := newID()
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO students (id, name, level, school, guardian_name, guardian_phone, address, notes, active, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+	`, id, in.Name, in.Level, strings.TrimSpace(in.School), in.GuardianName, in.GuardianPhone,
+		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), now); err != nil {
+		return Student{}, err
+	}
+	if err := logAudit(tx, actorID, "CREATE_STUDENT", id, "Menambah siswa "+in.Name); err != nil {
+		return Student{}, err
+	}
+	return Student{
+		ID: id, Name: in.Name, Level: in.Level, School: strings.TrimSpace(in.School),
+		GuardianName: in.GuardianName, GuardianPhone: in.GuardianPhone,
+		Address: strings.TrimSpace(in.Address), Notes: strings.TrimSpace(in.Notes),
+		Active: true, CreatedAt: now,
+	}, nil
+}
+
+func (s *SQLiteStore) UpdateStudent(ctx context.Context, actorID, id string, in StudentInput) error {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Level = strings.TrimSpace(in.Level)
+	in.GuardianName = strings.TrimSpace(in.GuardianName)
+	in.GuardianPhone = strings.TrimSpace(in.GuardianPhone)
+	if in.Name == "" || in.Level == "" || in.GuardianName == "" || in.GuardianPhone == "" {
+		return domain.NewBusinessError("Nama siswa, jenjang, nama wali, dan nomor wali wajib diisi.")
+	}
+	activeInt := 1
+	if in.Active != nil && !*in.Active {
+		activeInt = 0
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE students
+		SET name = ?, level = ?, school = ?, guardian_name = ?, guardian_phone = ?, address = ?, notes = ?, active = ?
+		WHERE id = ?
+	`, in.Name, in.Level, strings.TrimSpace(in.School), in.GuardianName, in.GuardianPhone,
+		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), activeInt, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.NewBusinessError("Siswa tidak ditemukan.")
+	}
+	if err := logAudit(tx, actorID, "UPDATE_STUDENT", id, "Memperbarui siswa "+in.Name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type StudentDetail struct {
+	Student     Student      `json:"student"`
+	Cycles      []Cycle      `json:"cycles"`
+	Makeups     []Makeup     `json:"makeups"`
+	ParentLinks []ParentLink `json:"parentLinks"`
+}
+
+func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentID string) (StudentDetail, error) {
+	if actor.Role != "OWNER" {
+		ok, err := s.teacherTeachesStudent(ctx, actor.ID, studentID)
+		if err != nil {
+			return StudentDetail{}, err
+		}
+		if !ok {
+			return StudentDetail{}, domain.NewForbiddenError("Akses siswa hanya untuk pemilik atau guru pengampu.")
+		}
+	}
+	detail, err := s.getStudentDetailInternal(ctx, studentID)
+	if err != nil {
+		return StudentDetail{}, err
+	}
+	if actor.Role != "OWNER" {
+		detail.Student.Address = ""
+		detail.Student.Notes = ""
+		detail.Student.GuardianPhone = ""
+		detail.ParentLinks = nil
+		for i := range detail.Cycles {
+			detail.Cycles[i].PaymentMethod = ""
+			detail.Cycles[i].PaymentReference = ""
+		}
+	}
+	return detail, nil
+}
+
+func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID string) (StudentDetail, error) {
+	var st Student
+	var activeInt int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, name, level, school, guardian_name, guardian_phone, address, notes, active, created_at
+		FROM students WHERE id = ?
+	`, studentID).Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
+		&st.Address, &st.Notes, &activeInt, &st.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StudentDetail{}, domain.NewBusinessError("Siswa tidak ditemukan.")
+	}
+	if err != nil {
+		return StudentDetail{}, err
+	}
+	st.Active = activeInt == 1
+
+	cycles, err := s.listCyclesInternal(ctx, studentID, "")
+	if err != nil {
+		return StudentDetail{}, err
+	}
+
+	mRows, err := s.db.QueryContext(ctx, `
+		SELECT m.id, m.slot_id, sl.cycle_id, c.name, m.status, m.granted_at
+		FROM makeups m
+		JOIN slots sl ON sl.id = m.slot_id
+		JOIN cycles c ON c.id = sl.cycle_id
+		WHERE c.student_id = ?
+		ORDER BY m.granted_at DESC
+	`, studentID)
+	if err != nil {
+		return StudentDetail{}, err
+	}
+	defer mRows.Close()
+	var makeups []Makeup
+	for mRows.Next() {
+		var m Makeup
+		if err := mRows.Scan(&m.ID, &m.SlotID, &m.CycleID, &m.CycleName, &m.Status, &m.GrantedAt); err != nil {
+			return StudentDetail{}, err
+		}
+		makeups = append(makeups, m)
+	}
+
+	lRows, err := s.db.QueryContext(ctx, `
+		SELECT id, student_id, expires_at, revoked_at, created_at
+		FROM parent_links WHERE student_id = ? ORDER BY created_at DESC
+	`, studentID)
+	if err != nil {
+		return StudentDetail{}, err
+	}
+	defer lRows.Close()
+	var links []ParentLink
+	for lRows.Next() {
+		var l ParentLink
+		if err := lRows.Scan(&l.ID, &l.StudentID, &l.ExpiresAt, &l.RevokedAt, &l.CreatedAt); err != nil {
+			return StudentDetail{}, err
+		}
+		links = append(links, l)
+	}
+
+	return StudentDetail{
+		Student:     st,
+		Cycles:      cycles,
+		Makeups:     makeups,
+		ParentLinks: links,
+	}, nil
+}
+
+// --- Classes ---
+
+func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.active,
+		       (SELECT COUNT(*) FROM memberships m WHERE m.class_id = cg.id AND m.active = 1) AS member_count
+		FROM class_groups cg
+		ORDER BY cg.active DESC, cg.name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ClassGroup
+	for rows.Next() {
+		var c ClassGroup
+		var activeInt int
+		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &activeInt, &c.MemberCount); err != nil {
+			return nil, err
+		}
+		c.Active = activeInt == 1
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type ClassInput struct {
+	Name     string `json:"name"`
+	Subject  string `json:"subject"`
+	Service  string `json:"service"`
+	Location string `json:"location"`
+	Active   *bool  `json:"active"`
+}
+
+func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassInput) (ClassGroup, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Subject = strings.TrimSpace(in.Subject)
+	in.Location = strings.TrimSpace(in.Location)
+	if in.Name == "" || in.Subject == "" || in.Location == "" {
+		return ClassGroup{}, domain.NewBusinessError("Nama kelas, mata pelajaran, dan lokasi wajib diisi.")
+	}
+	if in.Service != "GROUP" && in.Service != "PRIVATE" {
+		return ClassGroup{}, domain.NewBusinessError("Layanan harus GROUP atau PRIVATE.")
+	}
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return ClassGroup{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	id := newID()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO class_groups (id, name, subject, service, location, active)
+		VALUES (?, ?, ?, ?, ?, 1)
+	`, id, in.Name, in.Subject, in.Service, in.Location); err != nil {
+		return ClassGroup{}, err
+	}
+	if err := logAudit(tx, actorID, "CREATE_CLASS", id, "Menambah kelas "+in.Name); err != nil {
+		return ClassGroup{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ClassGroup{}, err
+	}
+	return ClassGroup{ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location, Active: true}, nil
+}
+
+func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID string) ([]Membership, error) {
+	if actor.Role != "OWNER" {
+		var n int
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM lessons WHERE class_id = ? AND teacher_id = ?
+		`, classID, actor.ID).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return []Membership{}, nil
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT m.id, m.class_id, m.student_id, st.name, st.level, m.active
+		FROM memberships m
+		JOIN students st ON st.id = m.student_id
+		WHERE m.class_id = ?
+		ORDER BY m.active DESC, st.name ASC
+	`, classID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Membership
+	for rows.Next() {
+		var m Membership
+		var activeInt int
+		if err := rows.Scan(&m.ID, &m.ClassID, &m.StudentID, &m.Student, &m.Level, &activeInt); err != nil {
+			return nil, err
+		}
+		m.Active = activeInt == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLiteStore) AddClassMember(ctx context.Context, actorID, classID, studentID string) error {
+	if classID == "" || studentID == "" {
+		return domain.NewBusinessError("Kelas dan siswa wajib dipilih.")
+	}
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	id := newID()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO memberships (id, class_id, student_id, active) VALUES (?, ?, ?, 1)
+		ON CONFLICT(class_id, student_id) DO UPDATE SET active = 1
+	`, id, classID, studentID); err != nil {
+		return err
+	}
+	if err := logAudit(tx, actorID, "ADD_CLASS_MEMBER", classID, "Menambah anggota siswa "+studentName(tx, studentID)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type BulkAddClassMembersResult struct {
+	Added   int `json:"added"`
+	Skipped int `json:"skipped"`
+}
+
+// AddClassMembersBulk adds many students to a class atomically. Students who
+// are already active members are skipped (idempotent); inactive memberships
+// are reactivated and counted as added. Duplicate IDs in the input are
+// counted once. Unknown class/student IDs fail the whole batch.
+func (s *SQLiteStore) AddClassMembersBulk(ctx context.Context, actorID, classID string, studentIDs []string) (BulkAddClassMembersResult, error) {
+	if classID == "" {
+		return BulkAddClassMembersResult{}, domain.NewBusinessError("Kelas wajib dipilih.")
+	}
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(studentIDs))
+	for _, id := range studentIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return BulkAddClassMembersResult{}, domain.NewBusinessError("Pilih minimal satu siswa.")
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return BulkAddClassMembersResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var classExists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM class_groups WHERE id = ?`, classID).Scan(&classExists); err != nil {
+		return BulkAddClassMembersResult{}, err
+	}
+	if classExists == 0 {
+		return BulkAddClassMembersResult{}, domain.NewBusinessError("Kelas tidak ditemukan.")
+	}
+
+	res := BulkAddClassMembersResult{}
+	for _, studentID := range ids {
+		var studentExists int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM students WHERE id = ?`, studentID).Scan(&studentExists); err != nil {
+			return BulkAddClassMembersResult{}, err
+		}
+		if studentExists == 0 {
+			return BulkAddClassMembersResult{}, domain.NewBusinessError("Siswa tidak ditemukan: " + studentID)
+		}
+		var active sql.NullInt64
+		err := tx.QueryRowContext(ctx, `
+			SELECT active FROM memberships WHERE class_id = ? AND student_id = ?
+		`, classID, studentID).Scan(&active)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return BulkAddClassMembersResult{}, err
+		}
+		if err == nil && active.Valid && active.Int64 == 1 {
+			res.Skipped++
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO memberships (id, class_id, student_id, active) VALUES (?, ?, ?, 1)
+			ON CONFLICT(class_id, student_id) DO UPDATE SET active = 1
+		`, newID(), classID, studentID); err != nil {
+			return BulkAddClassMembersResult{}, err
+		}
+		res.Added++
+	}
+	if err := logAudit(tx, actorID, "ADD_CLASS_MEMBERS_BULK", classID,
+		fmt.Sprintf("Menambah %d anggota kelas (%d sudah anggota)", res.Added, res.Skipped)); err != nil {
+		return BulkAddClassMembersResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return BulkAddClassMembersResult{}, err
+	}
+	return res, nil
+}
+
+func (s *SQLiteStore) RemoveClassMember(ctx context.Context, actorID, classID, studentID string) error {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE memberships SET active = 0 WHERE class_id = ? AND student_id = ?
+	`, classID, studentID); err != nil {
+		return err
+	}
+	if err := logAudit(tx, actorID, "REMOVE_CLASS_MEMBER", classID, "Menonaktifkan anggota siswa "+studentName(tx, studentID)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// --- Package Templates & Cycles ---
+
+func (s *SQLiteStore) ListPackages(ctx context.Context) ([]PackageTemplate, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, service, price, total, active, created_at
+		FROM package_templates ORDER BY active DESC, service ASC, name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PackageTemplate
+	for rows.Next() {
+		var p PackageTemplate
+		var activeInt int
+		if err := rows.Scan(&p.ID, &p.Name, &p.Service, &p.Price, &p.Total, &activeInt, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		p.Active = activeInt == 1
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+type PackageInput struct {
+	Name    string `json:"name"`
+	Service string `json:"service"`
+	Price   int    `json:"price"`
+	Total   int    `json:"total"`
+	Active  *bool  `json:"active"`
+}
+
+func (s *SQLiteStore) CreatePackage(ctx context.Context, actorID string, in PackageInput) (PackageTemplate, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return PackageTemplate{}, domain.NewBusinessError("Nama paket wajib diisi.")
+	}
+	if in.Service != "GROUP" && in.Service != "PRIVATE" {
+		return PackageTemplate{}, domain.NewBusinessError("Layanan harus GROUP atau PRIVATE.")
+	}
+	if err := validatePriceTotal(in.Price, in.Total); err != nil {
+		return PackageTemplate{}, err
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return PackageTemplate{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	id := newID()
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO package_templates (id, name, service, price, total, active, created_at)
+		VALUES (?, ?, ?, ?, ?, 1, ?)
+	`, id, in.Name, in.Service, in.Price, in.Total, now); err != nil {
+		return PackageTemplate{}, err
+	}
+	if err := logAudit(tx, actorID, "CREATE_PACKAGE", id, "Menambah template paket "+in.Name); err != nil {
+		return PackageTemplate{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PackageTemplate{}, err
+	}
+	return PackageTemplate{ID: id, Name: in.Name, Service: in.Service, Price: in.Price, Total: in.Total, Active: true, CreatedAt: now}, nil
+}
+
+// UpdatePackage edits a package template. Active is optional: when nil the
+// current active flag is preserved. Inactive templates stay listed (with
+// active=false) but cannot be used for new cycles.
+func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID string, in PackageInput) (PackageTemplate, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return PackageTemplate{}, domain.NewBusinessError("Nama paket wajib diisi.")
+	}
+	if in.Service != "GROUP" && in.Service != "PRIVATE" {
+		return PackageTemplate{}, domain.NewBusinessError("Layanan harus GROUP atau PRIVATE.")
+	}
+	if err := validatePriceTotal(in.Price, in.Total); err != nil {
+		return PackageTemplate{}, err
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return PackageTemplate{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var current PackageTemplate
+	var activeInt int
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, name, service, price, total, active, created_at
+		FROM package_templates WHERE id = ?
+	`, packageID).Scan(&current.ID, &current.Name, &current.Service, &current.Price,
+		&current.Total, &activeInt, &current.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PackageTemplate{}, domain.NewBusinessError("Template paket tidak ditemukan.")
+	}
+	if err != nil {
+		return PackageTemplate{}, err
+	}
+	active := activeInt == 1
+	if in.Active != nil {
+		active = *in.Active
+	}
+	activeVal := 0
+	if active {
+		activeVal = 1
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE package_templates SET name = ?, service = ?, price = ?, total = ?, active = ?
+		WHERE id = ?
+	`, in.Name, in.Service, in.Price, in.Total, activeVal, packageID); err != nil {
+		return PackageTemplate{}, err
+	}
+	if err := logAudit(tx, actorID, "UPDATE_PACKAGE", packageID, "Mengubah template paket "+in.Name); err != nil {
+		return PackageTemplate{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PackageTemplate{}, err
+	}
+	return PackageTemplate{
+		ID: packageID, Name: in.Name, Service: in.Service, Price: in.Price,
+		Total: in.Total, Active: active, CreatedAt: current.CreatedAt,
+	}, nil
+}
+
+func (s *SQLiteStore) ListCycles(ctx context.Context, actor User, studentID string) ([]Cycle, error) {
+	teacherID := ""
+	if actor.Role != "OWNER" {
+		teacherID = actor.ID
+	}
+	return s.listCyclesInternal(ctx, studentID, teacherID)
+}
+
+func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacherID string) ([]Cycle, error) {
+	query := `
+		SELECT c.id, c.student_id, st.name, c.name, c.service, c.price, c.total, c.teacher_percent,
+		       c.max_makeups, c.min_notice_hours, c.makeup_absence_policy, c.starts_at,
+		       c.paid_at, c.payment_method, c.payment_reference, c.created_at,
+		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NOT NULL) AS used_slots,
+		       (SELECT COUNT(*) FROM makeups m JOIN slots sl ON sl.id = m.slot_id WHERE sl.cycle_id = c.id AND m.status = 'OPEN') AS pending_makeups
+		FROM cycles c
+		JOIN students st ON st.id = c.student_id
+	`
+	var args []any
+	conds := []string{}
+	if studentID != "" {
+		conds = append(conds, `c.student_id = ?`)
+		args = append(args, studentID)
+	}
+	if teacherID != "" {
+		conds = append(conds, `EXISTS (
+			SELECT 1 FROM participations p JOIN lessons l ON l.id = p.lesson_id
+			WHERE p.cycle_id = c.id AND l.teacher_id = ?
+		)`)
+		args = append(args, teacherID)
+	}
+	if len(conds) > 0 {
+		query += ` WHERE ` + strings.Join(conds, ` AND `)
+	}
+	query += ` ORDER BY c.created_at DESC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cycle
+	for rows.Next() {
+		var c Cycle
+		if err := rows.Scan(&c.ID, &c.StudentID, &c.StudentName, &c.Name, &c.Service, &c.Price, &c.Total,
+			&c.TeacherPercent, &c.MaxMakeups, &c.MinNoticeHours, &c.MakeupAbsencePolicy,
+			&c.StartsAt, &c.PaidAt, &c.PaymentMethod, &c.PaymentReference, &c.CreatedAt,
+			&c.UsedSlots, &c.PendingMakeups); err != nil {
+			return nil, err
+		}
+		c.State = domain.CycleState(c.Total, c.UsedSlots, c.PendingMakeups, c.PaidAt != nil)
+		if teacherID != "" {
+			c.PaymentMethod = ""
+			c.PaymentReference = ""
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type CreateCycleInput struct {
+	StudentID  string `json:"studentId"`
+	TemplateID string `json:"templateId"`
+	Name       string `json:"name"`
+	Service    string `json:"service"`
+	Price      int    `json:"price"`
+	Total      int    `json:"total"`
+	StartsAt   string `json:"startsAt"`
+}
+
+func (s *SQLiteStore) CreateCycle(ctx context.Context, actorID string, in CreateCycleInput) (Cycle, error) {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return Cycle{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	c, err := createCycleTx(ctx, tx, actorID, in)
+	if err != nil {
+		return Cycle{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Cycle{}, err
+	}
+	return c, nil
+}
+
+func getSettingsTx(ctx context.Context, tx *sql.Tx) (Settings, error) {
+	var st Settings
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
+		       link_days, duration_minutes, makeup_absence_policy, bank_info, updated_at
+		FROM settings WHERE id = 'main'
+	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
+		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.UpdatedAt)
+	return st, err
+}
+
+func createCycleTx(ctx context.Context, tx *sql.Tx, actorID string, in CreateCycleInput) (Cycle, error) {
+	if in.StudentID == "" {
+		return Cycle{}, domain.NewBusinessError("Siswa wajib dipilih.")
+	}
+	var studentActive int
+	err := tx.QueryRowContext(ctx, `SELECT active FROM students WHERE id = ?`, in.StudentID).Scan(&studentActive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Cycle{}, domain.NewBusinessError("Siswa tidak ditemukan.")
+	}
+	if err != nil {
+		return Cycle{}, err
+	}
+
+	st, err := getSettingsTx(ctx, tx)
+	if err != nil {
+		return Cycle{}, err
+	}
+	if st.MaxMakeups == nil || st.MinNoticeHours == nil || st.MakeupAbsencePolicy == nil {
+		return Cycle{}, domain.NewBusinessError("Lengkapi pengaturan kuota pengganti, batas jam kabar, dan kebijakan absen pengganti terlebih dahulu.")
+	}
+	if st.GroupPercent < 0 || st.GroupPercent > 100 || st.PrivatePercent < 0 || st.PrivatePercent > 100 {
+		return Cycle{}, domain.NewBusinessError("Persentase guru pada pengaturan tidak valid.")
+	}
+
+	if in.TemplateID != "" {
+		var tpl PackageTemplate
+		var activeInt int
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, name, service, price, total, active FROM package_templates WHERE id = ?
+		`, in.TemplateID).Scan(&tpl.ID, &tpl.Name, &tpl.Service, &tpl.Price, &tpl.Total, &activeInt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Cycle{}, domain.NewBusinessError("Template paket tidak ditemukan.")
+		}
+		if err != nil {
+			return Cycle{}, err
+		}
+		if activeInt != 1 {
+			return Cycle{}, domain.NewBusinessError("Template paket sudah tidak aktif.")
+		}
+		if in.Name == "" {
+			in.Name = tpl.Name
+		}
+		if in.Service == "" {
+			in.Service = tpl.Service
+		}
+		if in.Price == 0 {
+			in.Price = tpl.Price
+		}
+		if in.Total == 0 {
+			in.Total = tpl.Total
+		}
+	}
+
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return Cycle{}, domain.NewBusinessError("Nama siklus/paket wajib diisi.")
+	}
+	if in.Service != "GROUP" && in.Service != "PRIVATE" {
+		return Cycle{}, domain.NewBusinessError("Layanan harus GROUP atau PRIVATE.")
+	}
+	if err := validatePriceTotal(in.Price, in.Total); err != nil {
+		return Cycle{}, err
+	}
+
+	startsAtUTC := nowUTC()
+	if strings.TrimSpace(in.StartsAt) != "" {
+		t, err := domain.ParseJakartaDateTime(strings.TrimSpace(in.StartsAt))
+		if err != nil {
+			return Cycle{}, err
+		}
+		startsAtUTC = t.Format("2006-01-02T15:04:05Z")
+	}
+
+	teacherPercent := st.GroupPercent
+	if in.Service == "PRIVATE" {
+		teacherPercent = st.PrivatePercent
+	}
+
+	id := newID()
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO cycles (
+			id, student_id, name, service, price, total, teacher_percent,
+			max_makeups, min_notice_hours, makeup_absence_policy, starts_at,
+			payment_method, payment_reference, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+	`, id, in.StudentID, in.Name, in.Service, in.Price, in.Total, teacherPercent,
+		*st.MaxMakeups, *st.MinNoticeHours, *st.MakeupAbsencePolicy, startsAtUTC, now); err != nil {
+		return Cycle{}, fmt.Errorf("insert cycle: %w", err)
+	}
+
+	for i := 0; i < in.Total; i++ {
+		feeAmt, err := domain.AllocateFee(in.Price, in.Total, teacherPercent, i)
+		if err != nil {
+			return Cycle{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO slots (id, cycle_id, number, fee_amount) VALUES (?, ?, ?, ?)
+		`, newID(), id, i+1, feeAmt); err != nil {
+			return Cycle{}, fmt.Errorf("insert slot %d: %w", i+1, err)
+		}
+	}
+
+	if err := logAudit(tx, actorID, "CREATE_CYCLE", id, fmt.Sprintf("Membuat siklus %s (%d pertemuan)", in.Name, in.Total)); err != nil {
+		return Cycle{}, err
+	}
+
+	return Cycle{
+		ID: id, StudentID: in.StudentID, Name: in.Name, Service: in.Service,
+		Price: in.Price, Total: in.Total, TeacherPercent: teacherPercent,
+		MaxMakeups: *st.MaxMakeups, MinNoticeHours: *st.MinNoticeHours,
+		MakeupAbsencePolicy: *st.MakeupAbsencePolicy, StartsAt: startsAtUTC,
+		CreatedAt: now, State: domain.CycleState(in.Total, 0, 0, false),
+	}, nil
+}
+
+type RenewCycleInput struct {
+	CreateInvoice bool   `json:"createInvoice"`
+	DueDate       string `json:"dueDate"`
+}
+
+type RenewCycleResult struct {
+	Cycle   Cycle    `json:"cycle"`
+	Invoice *Invoice `json:"invoice,omitempty"`
+}
+
+// RenewCycle creates a fresh unpaid cycle copying the old cycle's student,
+// name, service, price, total, teacher percent, and makeup policy, with new
+// slots starting now. Optionally creates its invoice in the same transaction.
+func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, in RenewCycleInput) (RenewCycleResult, error) {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return RenewCycleResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var old Cycle
+	err = tx.QueryRowContext(ctx, `
+		SELECT c.student_id, st.name, c.name, c.service, c.price, c.total,
+		       c.teacher_percent, c.max_makeups, c.min_notice_hours, c.makeup_absence_policy
+		FROM cycles c JOIN students st ON st.id = c.student_id
+		WHERE c.id = ?
+	`, cycleID).Scan(&old.StudentID, &old.StudentName, &old.Name, &old.Service,
+		&old.Price, &old.Total, &old.TeacherPercent, &old.MaxMakeups,
+		&old.MinNoticeHours, &old.MakeupAbsencePolicy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RenewCycleResult{}, domain.NewBusinessError("Siklus belajar tidak ditemukan.")
+	}
+	if err != nil {
+		return RenewCycleResult{}, err
+	}
+	if err := validatePriceTotal(old.Price, old.Total); err != nil {
+		return RenewCycleResult{}, err
+	}
+
+	id := newID()
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO cycles (
+			id, student_id, name, service, price, total, teacher_percent,
+			max_makeups, min_notice_hours, makeup_absence_policy, starts_at,
+			payment_method, payment_reference, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+	`, id, old.StudentID, old.Name, old.Service, old.Price, old.Total,
+		old.TeacherPercent, old.MaxMakeups, old.MinNoticeHours,
+		old.MakeupAbsencePolicy, now, now); err != nil {
+		return RenewCycleResult{}, fmt.Errorf("insert renewed cycle: %w", err)
+	}
+	for i := 0; i < old.Total; i++ {
+		feeAmt, err := domain.AllocateFee(old.Price, old.Total, old.TeacherPercent, i)
+		if err != nil {
+			return RenewCycleResult{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO slots (id, cycle_id, number, fee_amount) VALUES (?, ?, ?, ?)
+		`, newID(), id, i+1, feeAmt); err != nil {
+			return RenewCycleResult{}, fmt.Errorf("insert renewed slot %d: %w", i+1, err)
+		}
+	}
+	if err := logAudit(tx, actorID, "RENEW_CYCLE", id,
+		fmt.Sprintf("Memperpanjang paket %s untuk %s (%d pertemuan)", old.Name, old.StudentName, old.Total)); err != nil {
+		return RenewCycleResult{}, err
+	}
+
+	res := RenewCycleResult{Cycle: Cycle{
+		ID: id, StudentID: old.StudentID, StudentName: old.StudentName,
+		Name: old.Name, Service: old.Service, Price: old.Price, Total: old.Total,
+		TeacherPercent: old.TeacherPercent, MaxMakeups: old.MaxMakeups,
+		MinNoticeHours: old.MinNoticeHours, MakeupAbsencePolicy: old.MakeupAbsencePolicy,
+		StartsAt: now, CreatedAt: now, State: domain.CycleState(old.Total, 0, 0, false),
+	}}
+	if in.CreateInvoice {
+		inv, err := createInvoiceTx(ctx, tx, actorID, CreateInvoiceInput{
+			CycleID: id,
+			DueDate: in.DueDate,
+		})
+		if err != nil {
+			return RenewCycleResult{}, err
+		}
+		res.Invoice = &inv
+	}
+	if err := tx.Commit(); err != nil {
+		return RenewCycleResult{}, err
+	}
+	return res, nil
+}
+
+func (s *SQLiteStore) MarkCyclePaid(ctx context.Context, actorID, cycleID, method, reference string) error {
+	method = strings.TrimSpace(method)
+	if method == "" {
+		method = "Transfer"
+	}
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := nowUTC()
+	res, err := tx.ExecContext(ctx, `
+		UPDATE cycles SET paid_at = ?, payment_method = ?, payment_reference = ?
+		WHERE id = ? AND paid_at IS NULL
+	`, now, method, strings.TrimSpace(reference), cycleID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.NewBusinessError("Siklus tidak ditemukan atau sudah lunas.")
+	}
+	// Keep invoice state in sync with the cycle.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE invoices SET status = 'PAID', paid_at = ?
+		WHERE cycle_id = ? AND status = 'UNPAID'
+	`, now, cycleID); err != nil {
+		return err
+	}
+	if err := logAudit(tx, actorID, "MARK_CYCLE_PAID", cycleID, "Mencatat pelunasan paket ("+method+")"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

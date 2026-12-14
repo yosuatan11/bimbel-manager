@@ -1,0 +1,365 @@
+export interface User {
+  id: string
+  name: string
+  email: string
+  role: 'OWNER' | 'TEACHER'
+  active: boolean
+  phone: string
+  subjects: string
+}
+
+export interface Settings {
+  id: string
+  name: string
+  groupPercent: number
+  privatePercent: number
+  maxMakeups: number | null
+  minNoticeHours: number | null
+  linkDays: number | null
+  durationMinutes: number | null
+  makeupAbsencePolicy: 'REOPEN' | 'FORFEIT' | null
+  bankInfo: string
+}
+
+export interface DashboardSummary {
+  activeStudents: number
+  activeTeachers: number
+  scheduledLessons: number
+  pendingReports: number
+  unpaidFees: number
+  openMakeups: number
+}
+
+export interface Student {
+  id: string
+  name: string
+  level: string
+  school: string
+  guardianName: string
+  guardianPhone: string
+  address: string
+  notes: string
+  active: boolean
+  activeCycles?: number
+}
+
+export interface Cycle {
+  id: string
+  studentId: string
+  studentName?: string
+  name: string
+  service: 'GROUP' | 'PRIVATE'
+  price: number
+  total: number
+  teacherPercent: number
+  maxMakeups: number
+  minNoticeHours: number
+  makeupAbsencePolicy: string
+  startsAt: string
+  paidAt: string | null
+  paymentMethod: string
+  paymentReference: string
+  usedSlots: number
+  pendingMakeups: number
+  state: string
+}
+
+export interface ClassGroup {
+  id: string
+  name: string
+  subject: string
+  service: 'GROUP' | 'PRIVATE'
+  location: string
+  active: boolean
+  memberCount: number
+}
+
+export interface PackageTemplate {
+  id: string
+  name: string
+  service: 'GROUP' | 'PRIVATE'
+  price: number
+  total: number
+  active: boolean
+}
+
+export interface Lesson {
+  id: string
+  title: string
+  classId: string | null
+  className?: string
+  teacherId: string
+  teacherName?: string
+  startsAt: string
+  endsAt: string
+  location: string
+  status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED'
+  cancellationReason: string | null
+  participantCount?: number
+}
+
+export interface Participation {
+  id: string
+  lessonId: string
+  cycleId: string
+  studentId?: string
+  studentName?: string
+  cycleName?: string
+  attendance: 'PRESENT' | 'ABSENT' | null
+  notifiedAt: string | null
+  absenceReason: string
+  makeupId: string | null
+}
+
+export interface Report {
+  id: string
+  participationId: string
+  authorId: string
+  authorName?: string
+  studentName?: string
+  lessonTitle?: string
+  lessonStartsAt?: string
+  version: number
+  status: 'DRAFT' | 'SUBMITTED' | 'REVISION' | 'APPROVED'
+  topic: string
+  understanding: string
+  progress: string
+  difficulty: string
+  nextSteps: string
+  reviewNote: string
+}
+
+export interface Fee {
+  id: string
+  teacherId: string
+  teacherName?: string
+  studentName?: string
+  lessonTitle?: string
+  amount: number
+  earnedAt: string
+  payoutId: string | null
+}
+
+export interface Payout {
+  id: string
+  teacherId: string
+  teacherName?: string
+  amount: number
+  paidAt: string
+  reference: string
+  feeCount?: number
+}
+
+export interface ParentLink {
+  id: string
+  studentId: string
+  studentName?: string
+  guardianName?: string
+  token?: string
+  expiresAt: string
+  revokedAt: string | null
+  createdAt: string
+}
+
+export interface AvailabilitySlot {
+  id?: string
+  teacherId: string
+  teacherName?: string
+  dayOfWeek: number // 0=Minggu..6=Sabtu
+  startTime: string // "HH:mm"
+  endTime: string // "HH:mm"
+  note: string
+}
+
+export interface AuditEvent {
+  id: string
+  actorName?: string
+  action: string
+  entityId: string
+  detail: string
+  createdAt: string
+}
+
+export interface Invoice {
+  id: string
+  invoiceNo: string
+  cycleId: string
+  cycleName?: string
+  studentId: string
+  studentName?: string
+  guardianName?: string
+  guardianPhone?: string
+  amount: number
+  dueDate: string
+  status: 'UNPAID' | 'PAID' | 'CANCELLED'
+  paymentInfo: string
+  notes: string
+  paidAt: string | null
+  createdAt: string
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/login')) {
+      window.dispatchEvent(new CustomEvent('bimbel:unauthorized'))
+    }
+    throw new ApiError(data.error || `HTTP ${res.status}`, res.status)
+  }
+  return data as T
+}
+
+export const api = {
+  me: () => req<{ user: User }>('/api/auth/me'),
+  login: (email: string, password: string) =>
+    req<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  logout: () => req('/api/auth/logout', { method: 'POST' }),
+  dashboard: () => req<DashboardSummary>('/api/dashboard'),
+  settings: () => req<Settings>('/api/settings'),
+  updateSettings: (body: Partial<Settings>) =>
+    req<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  users: () => req<User[]>('/api/users'),
+  createTeacher: (body: { name: string; email: string; password: string; phone: string; subjects: string }) =>
+    req<User>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateTeacher: (id: string, body: { name: string; phone: string; subjects: string; active: boolean }) =>
+    req<{ status: string }>(`/api/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  students: () => req<Student[]>('/api/students'),
+  studentDetail: (id: string) =>
+    req<{ student: Student; cycles: Cycle[]; makeups: unknown[]; parentLinks: ParentLink[] }>(`/api/students/${id}`),
+  createStudent: (body: Partial<Student>) =>
+    req<Student>('/api/students', { method: 'POST', body: JSON.stringify(body) }),
+  updateStudent: (id: string, body: Partial<Student>) =>
+    req<{ status: string }>(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  cycles: (studentId = '') => req<Cycle[]>(`/api/cycles${studentId ? `?studentId=${studentId}` : ''}`),
+  createCycle: (body: Record<string, unknown>) =>
+    req<Cycle>('/api/cycles', { method: 'POST', body: JSON.stringify(body) }),
+  createCycleWithInvoice: (body: { cycle: Record<string, unknown>; dueDate?: string }) =>
+    req<{ cycle: Cycle; invoice: Invoice }>('/api/cycles/with-invoice', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  wizardRegister: (body: {
+    student: Partial<Student>
+    cycle: Record<string, unknown>
+    createInvoice: boolean
+    invoiceDueDate?: string
+    createParentLink: boolean
+  }) =>
+    req<{ student: Student; cycle: Cycle; invoice?: Invoice; parentLink?: ParentLink }>(
+      '/api/wizard/register',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  markCyclePaid: (id: string, method: string, reference: string) =>
+    req(`/api/cycles/${id}/pay`, { method: 'POST', body: JSON.stringify({ method, reference }) }),
+  renewCycle: (id: string, body: { createInvoice: boolean; dueDate?: string }) =>
+    req<{ cycle: Cycle; invoice?: Invoice }>(`/api/cycles/${id}/renew`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  classes: () => req<ClassGroup[]>('/api/classes'),
+  createClass: (body: Partial<ClassGroup>) =>
+    req<ClassGroup>('/api/classes', { method: 'POST', body: JSON.stringify(body) }),
+  classMembers: (classId: string) =>
+    req<Array<{ id: string; studentId: string; studentName: string; level: string; active: boolean }>>(
+      `/api/classes/${classId}/members`,
+    ),
+  addClassMember: (classId: string, studentId: string) =>
+    req(`/api/classes/${classId}/members`, { method: 'POST', body: JSON.stringify({ studentId }) }),
+  addClassMembersBulk: (classId: string, studentIds: string[]) =>
+    req<{ added: number; skipped: number }>(`/api/classes/${classId}/members/bulk`, {
+      method: 'POST',
+      body: JSON.stringify({ studentIds }),
+    }),
+  removeClassMember: (classId: string, studentId: string) =>
+    req(`/api/classes/${classId}/members/${studentId}`, { method: 'DELETE' }),
+  packages: () => req<PackageTemplate[]>('/api/packages'),
+  createPackage: (body: Partial<PackageTemplate>) =>
+    req<PackageTemplate>('/api/packages', { method: 'POST', body: JSON.stringify(body) }),
+  updatePackage: (
+    id: string,
+    body: { name: string; service: 'GROUP' | 'PRIVATE'; price: number; total: number; active: boolean },
+  ) => req<PackageTemplate>(`/api/packages/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  lessons: () => req<Lesson[]>('/api/lessons'),
+  lessonDetail: (id: string) =>
+    req<{ lesson: Lesson; participants: Participation[]; reports: Report[] }>(`/api/lessons/${id}`),
+  createLesson: (body: Record<string, unknown>) =>
+    req<{ lessons: Lesson[]; warnings?: string[] }>('/api/lessons', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateLesson: (id: string, body: Record<string, unknown>) =>
+    req<{ status: string; warnings?: string[] }>(`/api/lessons/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  cancelLesson: (id: string, reason: string) =>
+    req(`/api/lessons/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  duplicateLesson: (id: string, startsAt: string) =>
+    req<{ lesson: Lesson; warnings?: string[] }>(`/api/lessons/${id}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ startsAt }),
+    }),
+  availability: () => req<AvailabilitySlot[]>('/api/availability'),
+  saveAvailability: (body: {
+    teacherId?: string
+    slots: Array<{ dayOfWeek: number; startTime: string; endTime: string; note: string }>
+  }) =>
+    req<AvailabilitySlot[]>('/api/availability', { method: 'PUT', body: JSON.stringify(body) }),
+  addParticipant: (lessonId: string, cycleId: string) =>
+    req(`/api/lessons/${lessonId}/participants`, { method: 'POST', body: JSON.stringify({ cycleId }) }),
+  finalizeAttendance: (id: string, entries: Array<{ participationId: string; attendance: 'PRESENT' | 'ABSENT'; absenceReason?: string }>) =>
+    req(`/api/lessons/${id}/attendance`, { method: 'POST', body: JSON.stringify({ entries }) }),
+  finishLesson: (
+    id: string,
+    body: {
+      entries: Array<{ participationId: string; attendance: 'PRESENT' | 'ABSENT'; absenceReason?: string }>
+      reports: Array<{
+        participationId: string
+        topic: string
+        progress: string
+        understanding: string
+        difficulty: string
+        nextSteps: string
+      }>
+      submit: boolean
+    },
+  ) => req(`/api/lessons/${id}/finish`, { method: 'POST', body: JSON.stringify(body) }),
+  reports: () => req<Report[]>('/api/reports'),
+  saveReport: (body: Record<string, unknown>) =>
+    req<Report>('/api/reports', { method: 'POST', body: JSON.stringify(body) }),
+  copyClassTopic: (lessonId: string, topic: string) =>
+    req<{ copied: number }>('/api/reports/copy-topic', { method: 'POST', body: JSON.stringify({ lessonId, topic }) }),
+  submitReport: (id: string) => req(`/api/reports/${id}/submit`, { method: 'POST' }),
+  reviewReport: (id: string, decision: 'APPROVED' | 'REVISION', note: string) =>
+    req(`/api/reports/${id}/review`, { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  fees: () => req<Fee[]>('/api/fees'),
+  payouts: () => req<Payout[]>('/api/payouts'),
+  createPayout: (teacherId: string, reference: string, feeIds?: string[]) =>
+    req<Payout>('/api/payouts', { method: 'POST', body: JSON.stringify({ teacherId, reference, feeIds }) }),
+  parentLinks: () => req<ParentLink[]>('/api/parent-links'),
+  createParentLink: (studentId: string) =>
+    req<{ token: string; link: ParentLink }>(`/api/students/${studentId}/parent-links`, { method: 'POST' }),
+  revokeParentLink: (linkId: string) => req(`/api/parent-links/${linkId}/revoke`, { method: 'POST' }),
+  parentPortal: (token: string) =>
+    req<{ bimbelName: string; student: Student; cycles: Cycle[]; reports: Report[]; expiresAt: string }>(`/api/p/${token}`),
+  audit: () => req<AuditEvent[]>('/api/audit'),
+  invoices: (status = '') => req<Invoice[]>(`/api/invoices${status ? `?status=${status}` : ''}`),
+  createInvoice: (body: { cycleId: string; dueDate?: string; paymentInfo?: string; notes?: string }) =>
+    req<Invoice>('/api/invoices', { method: 'POST', body: JSON.stringify(body) }),
+  markInvoicePaid: (id: string, method: string, reference: string) =>
+    req(`/api/invoices/${id}/pay`, { method: 'POST', body: JSON.stringify({ method, reference }) }),
+  cancelInvoice: (id: string) => req(`/api/invoices/${id}/cancel`, { method: 'POST' }),
+}
