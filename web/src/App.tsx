@@ -236,8 +236,11 @@ export default function App() {
 
   const notify = useCallback((m: string) => setToast(m), [])
 
-  // Toast bersifat sticky: tetap tampil sampai ditutup manual (tombol x)
-  // atau diganti notifikasi berikutnya, supaya user yakin data sudah tersimpan.
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 4000)
+    return () => clearTimeout(timer)
+  }, [toast])
 
   const refreshAll = useCallback(async () => {
     const seq = ++refreshSeqRef.current
@@ -954,51 +957,6 @@ export default function App() {
           {err && !loadError && (
             <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-[13px] px-4 py-3 rounded-2xl">
               {err}
-            </div>
-          )}
-
-          {generatedLink && (
-            <div className="bg-white border border-[#316e4d]/40 px-4 py-3 rounded-2xl shadow-[0_2px_12px_rgba(49,110,77,0.08)] text-[13px] flex flex-wrap items-center justify-between gap-2">
-              <span>
-                Tautan Portal Orang Tua:{' '}
-                <a
-                  href={generatedLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-[#316e4d] underline"
-                >
-                  {window.location.origin + generatedLink}
-                </a>
-              </span>
-              <span className="flex flex-wrap gap-1.5">
-                {pendingWaUrl && (
-                  <a
-                    href={pendingWaUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-[#EAF3EE] text-[#316e4d]"
-                  >
-                    Kirim via WhatsApp
-                  </a>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => copyText(window.location.origin + generatedLink, 'Tautan wali disalin')}
-                >
-                  Salin
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setGeneratedLink('')
-                    setPendingWaUrl('')
-                  }}
-                >
-                  Tutup
-                </Button>
-              </span>
             </div>
           )}
 
@@ -4435,6 +4393,50 @@ export default function App() {
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {generatedLink && (
+        <div className="fixed bottom-36 md:bottom-24 right-4 md:right-6 z-[70] w-[min(24rem,calc(100vw-2rem))] bg-white border border-[#316e4d]/40 px-4 py-3 rounded-2xl shadow-2xl text-[13px] space-y-2">
+          <p className="font-semibold text-[#141c18]">Tautan Portal Orang Tua</p>
+          <a
+            href={generatedLink}
+            target="_blank"
+            rel="noreferrer"
+            className="block break-all font-semibold text-[#316e4d] underline"
+          >
+            {window.location.origin + generatedLink}
+          </a>
+          <p className="text-xs text-[#6b7a70]">Salin sekarang, tautan ini hanya ditampilkan sekali.</p>
+          <span className="flex flex-wrap gap-1.5">
+            {pendingWaUrl && (
+              <a
+                href={pendingWaUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-[#EAF3EE] text-[#316e4d]"
+              >
+                Kirim via WhatsApp
+              </a>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => copyText(window.location.origin + generatedLink, 'Tautan wali disalin')}
+            >
+              Salin
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setGeneratedLink('')
+                setPendingWaUrl('')
+              }}
+            >
+              Tutup
+            </Button>
+          </span>
         </div>
       )}
 
