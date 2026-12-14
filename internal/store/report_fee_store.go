@@ -407,6 +407,17 @@ func (s *SQLiteStore) CreatePayout(ctx context.Context, actorID, teacherID, refe
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Dedupe feeIds; every requested id must belong to this teacher and
+	// still be unpaid, otherwise reject the whole payout (atomic).
+	seen := map[string]bool{}
+	uniqFeeIDs := feeIDs[:0]
+	for _, fid := range feeIDs {
+		if fid != "" && !seen[fid] {
+			seen[fid] = true
+			uniqFeeIDs = append(uniqFeeIDs, fid)
+		}
+	}
+	feeIDs = uniqFeeIDs
 	where := `teacher_id = ? AND payout_id IS NULL`
 	args := []any{teacherID}
 	if len(feeIDs) > 0 {
@@ -424,6 +435,9 @@ func (s *SQLiteStore) CreatePayout(ctx context.Context, actorID, teacherID, refe
 	}
 	if feeCount == 0 {
 		return Payout{}, domain.NewBusinessError("Tidak ada fee belum dibayar yang dipilih untuk guru ini.")
+	}
+	if len(feeIDs) > 0 && feeCount != len(feeIDs) {
+		return Payout{}, domain.NewBusinessError("Sebagian fee terpilih tidak ditemukan, bukan milik guru ini, atau sudah dibayar.")
 	}
 
 	id := newID()
@@ -723,6 +737,7 @@ func formatIntDots(n int) string {
 
 type ParentPortalData struct {
 	BimbelName      string    `json:"bimbelName"`
+	AdminWhatsapp   string    `json:"adminWhatsapp,omitempty"`
 	Student         Student   `json:"student"`
 	Cycles          []Cycle   `json:"cycles"`
 	UpcomingLessons []Lesson  `json:"upcomingLessons"`
@@ -818,7 +833,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		FROM invoices inv
 		JOIN cycles c ON c.id = inv.cycle_id
 		WHERE inv.student_id = ? AND inv.status != 'CANCELLED'
-		ORDER BY CASE inv.status WHEN 'UNPAID' THEN 0 ELSE 1 END, inv.due_date ASC
+		ORDER BY inv.created_at DESC, inv.due_date DESC
 	`, studentID)
 	if err != nil {
 		return ParentPortalData{}, err
@@ -840,9 +855,11 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		JOIN participations p ON p.lesson_id = l.id
 		JOIN cycles c ON c.id = p.cycle_id
 		JOIN users u ON u.id = l.teacher_id
-		WHERE c.student_id = ? AND l.status = 'SCHEDULED'
+		WHERE c.student_id = ? AND l.status = 'SCHEDULED' AND datetime(l.starts_at) >= datetime(?)
+		GROUP BY l.id
 		ORDER BY l.starts_at ASC
-	`, studentID)
+		LIMIT 5
+	`, studentID, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		return ParentPortalData{}, err
 	}
@@ -864,6 +881,10 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 	student.GuardianPhone = ""
 	cycles := detail.Cycles
 	for i := range cycles {
+		cycles[i].RemainingSlots = cycles[i].Total - cycles[i].UsedSlots
+		if cycles[i].RemainingSlots < 0 {
+			cycles[i].RemainingSlots = 0
+		}
 		cycles[i].PaymentMethod = ""
 		cycles[i].PaymentReference = ""
 		cycles[i].TeacherPercent = 0
@@ -876,6 +897,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 	}
 	return ParentPortalData{
 		BimbelName:      st.Name,
+		AdminWhatsapp:   st.AdminWhatsapp,
 		Student:         student,
 		Cycles:          cycles,
 		UpcomingLessons: upcomingLessons,

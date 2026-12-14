@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -27,6 +28,12 @@ func formatRupiah(n int) string {
 
 var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(template.FuncMap{
 	"fmtRp": formatRupiah,
+	"deref": func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	},
 	"fmtShortDate": func(ymd string) string {
 		t, err := time.Parse("2006-01-02", ymd)
 		if err != nil {
@@ -34,6 +41,19 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
 		}
 		months := []string{"Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"}
 		return fmt.Sprintf("%d %s %d", t.Day(), months[t.Month()-1], t.Year())
+	},
+	"waConfirmURL": func(adminPhone, invoiceNo, studentName string, amount int) string {
+		digits := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, adminPhone)
+		if strings.HasPrefix(digits, "0") {
+			digits = "62" + digits[1:]
+		}
+		text := fmt.Sprintf("Halo Admin, saya konfirmasi pembayaran tagihan %s untuk %s sebesar %s. Terima kasih.", invoiceNo, studentName, formatRupiah(amount))
+		return "https://wa.me/" + digits + "?text=" + url.QueryEscape(text)
 	},
 	"fmtDate": func(iso string) string {
 		t, err := time.Parse(time.RFC3339Nano, iso)
@@ -80,6 +100,7 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
     .field b { color: #334139; }
     .inv-box { background: #f4f8f5; border: 1px solid #d5e5dc; border-radius: 10px; padding: 14px; margin-top: 10px; }
     .tabular { font-variant-numeric: tabular-nums; }
+    .wa-btn { display: inline-block; margin-top: 10px; background: #316e4d; color: #fff; font-size: 13px; font-weight: 600; padding: 9px 16px; border-radius: 9px; text-decoration: none; }
     @media print { body { background: #fff; } .card { box-shadow: none; break-inside: avoid; } }
   </style>
 </head>
@@ -121,7 +142,7 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
             <div class="row">
               <div style="flex:1">
                 <div style="font-weight:600;font-size:14px">{{.InvoiceNo}} — {{.CycleName}}</div>
-                <div class="muted tabular">Nominal: <b style="color:#141c18">{{fmtRp .Amount}}</b> • Jatuh tempo: {{fmtShortDate .DueDate}}</div>
+                <div class="muted tabular">Nominal: <b style="color:#141c18">{{fmtRp .Amount}}</b> • Jatuh tempo: {{fmtShortDate .DueDate}}{{if .PaidAt}} • Lunas: {{fmtDate (deref .PaidAt)}}{{end}}</div>
                 {{if and (eq .Status "UNPAID") .PaymentInfo}}
                   <div class="inv-box">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
@@ -132,6 +153,9 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
                   </div>
                 {{end}}
                 {{if .Notes}}<div class="muted" style="margin-top:4px">Catatan: {{.Notes}}</div>{{end}}
+                {{if and (eq .Status "UNPAID") $.Data.AdminWhatsapp}}
+                  <a class="wa-btn" target="_blank" rel="noreferrer" href="{{waConfirmURL $.Data.AdminWhatsapp .InvoiceNo $.Data.Student.Name .Amount}}">Konfirmasi via WhatsApp</a>
+                {{end}}
               </div>
               {{if eq .Status "UNPAID"}}
                 <span class="badge badge-warn">Belum Lunas</span>
@@ -141,7 +165,7 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
             </div>
           {{end}}
         {{else}}
-          <p class="muted">Tidak ada tagihan aktif saat ini.</p>
+          <p class="muted">Belum ada riwayat tagihan.</p>
         {{end}}
       </div>
 
@@ -152,7 +176,7 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
             <div class="row">
               <div>
                 <div style="font-weight:600;font-size:14px">{{.Name}}</div>
-                <div class="muted tabular">Pertemuan: {{.UsedSlots}}/{{.Total}} • Pengganti terbuka: {{.PendingMakeups}}</div>
+                <div class="muted tabular">Pertemuan terpakai: {{.UsedSlots}}/{{.Total}} • Sisa pertemuan: <b>{{.RemainingSlots}}</b> • Pengganti terbuka: {{.PendingMakeups}}</div>
               </div>
               <span class="badge">{{.State}}</span>
             </div>

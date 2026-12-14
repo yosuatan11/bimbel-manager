@@ -14,10 +14,10 @@ func (s *SQLiteStore) GetSettings(ctx context.Context) (Settings, error) {
 	var st Settings
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
-		       link_days, duration_minutes, makeup_absence_policy, bank_info, updated_at
+		       link_days, duration_minutes, makeup_absence_policy, bank_info, admin_whatsapp, updated_at
 		FROM settings WHERE id = 'main'
 	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
-		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.UpdatedAt)
+		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.AdminWhatsapp, &st.UpdatedAt)
 	return st, err
 }
 
@@ -31,6 +31,7 @@ type UpdateSettingsInput struct {
 	DurationMinutes     *int    `json:"durationMinutes"`
 	MakeupAbsencePolicy *string `json:"makeupAbsencePolicy"`
 	BankInfo            string  `json:"bankInfo"`
+	AdminWhatsapp       string  `json:"adminWhatsapp"`
 }
 
 func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in UpdateSettingsInput) (Settings, error) {
@@ -67,10 +68,10 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE settings
 		SET name = ?, group_percent = ?, private_percent = ?, max_makeups = ?, min_notice_hours = ?,
-		    link_days = ?, duration_minutes = ?, makeup_absence_policy = ?, bank_info = ?, updated_at = ?
+		    link_days = ?, duration_minutes = ?, makeup_absence_policy = ?, bank_info = ?, admin_whatsapp = ?, updated_at = ?
 		WHERE id = 'main'
 	`, in.Name, in.GroupPercent, in.PrivatePercent, in.MaxMakeups, in.MinNoticeHours,
-		in.LinkDays, in.DurationMinutes, in.MakeupAbsencePolicy, strings.TrimSpace(in.BankInfo), now); err != nil {
+		in.LinkDays, in.DurationMinutes, in.MakeupAbsencePolicy, strings.TrimSpace(in.BankInfo), strings.TrimSpace(in.AdminWhatsapp), now); err != nil {
 		return Settings{}, err
 	}
 	if err := logAudit(tx, actorID, "UPDATE_SETTINGS", "main", "Memperbarui pengaturan bimbel"); err != nil {
@@ -762,10 +763,10 @@ func getSettingsTx(ctx context.Context, tx *sql.Tx) (Settings, error) {
 	var st Settings
 	err := tx.QueryRowContext(ctx, `
 		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
-		       link_days, duration_minutes, makeup_absence_policy, bank_info, updated_at
+		       link_days, duration_minutes, makeup_absence_policy, bank_info, admin_whatsapp, updated_at
 		FROM settings WHERE id = 'main'
 	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
-		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.UpdatedAt)
+		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.AdminWhatsapp, &st.UpdatedAt)
 	return st, err
 }
 

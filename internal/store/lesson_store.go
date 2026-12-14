@@ -80,7 +80,7 @@ func (s *SQLiteStore) GetLessonDetail(ctx context.Context, lessonID string) (Les
 	}
 
 	pRows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.lesson_id, p.cycle_id, c.student_id, st.name, c.name,
+		SELECT p.id, p.lesson_id, p.cycle_id, c.student_id, st.name, st.guardian_phone, c.name,
 		       p.attendance, p.notified_at, p.absence_reason, p.origin_slot_id, p.makeup_id
 		FROM participations p
 		JOIN cycles c ON c.id = p.cycle_id
@@ -95,7 +95,7 @@ func (s *SQLiteStore) GetLessonDetail(ctx context.Context, lessonID string) (Les
 	var parts []Participation
 	for pRows.Next() {
 		var p Participation
-		if err := pRows.Scan(&p.ID, &p.LessonID, &p.CycleID, &p.StudentID, &p.StudentName, &p.CycleName,
+		if err := pRows.Scan(&p.ID, &p.LessonID, &p.CycleID, &p.StudentID, &p.StudentName, &p.GuardianPhone, &p.CycleName,
 			&p.Attendance, &p.NotifiedAt, &p.AbsenceReason, &p.OriginSlotID, &p.MakeupID); err != nil {
 			return LessonDetail{}, err
 		}

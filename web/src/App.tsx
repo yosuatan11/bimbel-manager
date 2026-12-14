@@ -193,6 +193,12 @@ export default function App() {
   const [pendingWaUrl, setPendingWaUrl] = useState('')
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const busyRef = useRef<Set<string>>(new Set())
+  const dirtyFormsRef = useRef<Set<string>>(new Set())
+  const markDirty = (key: string) => dirtyFormsRef.current.add(key)
+  const clearDirty = (key?: string) => {
+    if (key) dirtyFormsRef.current.delete(key)
+    else dirtyFormsRef.current.clear()
+  }
   const refreshSeqRef = useRef(0)
   const openLessonSeqRef = useRef(0)
   const [confirmAction, setConfirmAction] = useState<{
@@ -504,7 +510,7 @@ export default function App() {
       else if (reviseTarget) setReviseTarget(null)
       else if (reportTarget) setReportTarget(null)
       else if (pwOpen) setPwOpen(false)
-      else if (wizardOpen) setWizardOpen(false)
+      else if (wizardOpen) guardLeave(() => setWizardOpen(false))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -581,7 +587,29 @@ export default function App() {
     { id: 'settings', label: 'Aturan & Guru', shortLabel: 'Aturan', icon: SettingsIcon, ownerOnly: true, defaultSub: 'settings' },
   ]
 
+  const guardLeave = (action: () => void) => {
+    if (dirtyFormsRef.current.size === 0) {
+      action()
+      return
+    }
+    setConfirmErr('')
+    setConfirmAction({
+      title: 'Perubahan Belum Tersimpan',
+      body: 'Ada perubahan form yang belum tersimpan. Buang perubahan dan lanjut?',
+      confirmLabel: 'Buang Perubahan',
+      danger: true,
+      run: async () => {
+        clearDirty()
+        action()
+      },
+    })
+  }
+
   const switchTab = (next: Tab, nextSub?: SubTab) => {
+    if (next !== tab && dirtyFormsRef.current.size > 0) {
+      guardLeave(() => switchTab(next, nextSub))
+      return
+    }
     setTab(next)
     if (nextSub) {
       setSubTab(nextSub)
@@ -1368,7 +1396,13 @@ export default function App() {
 
                         {payoutTeacherId && (
                           <div className="border-t border-[#EEF2EF] pt-3 space-y-1.5">
-                            <p className="text-xs font-semibold text-[#59665f]">Pilih Fee yang Dibayarkan:</p>
+                            <div className="flex items-center justify-between">
+                              <p className="text-xs font-semibold text-[#59665f]">Pilih Fee yang Dibayarkan:</p>
+                              <span className="flex gap-2 text-xs font-semibold text-[#316e4d]">
+                                <button type="button" className="cursor-pointer" onClick={() => setSelectedFeeIds(fees.filter((f) => f.teacherId === payoutTeacherId && !f.payoutId).map((f) => f.id))}>Pilih Semua</button>
+                                <button type="button" className="cursor-pointer" onClick={() => setSelectedFeeIds([])}>Kosongkan</button>
+                              </span>
+                            </div>
                             {fees.filter((f) => f.teacherId === payoutTeacherId && !f.payoutId).length === 0 ? (
                               <p className="text-xs text-[#65716c]">Tidak ada fee terbuka untuk guru ini.</p>
                             ) : (
@@ -1620,6 +1654,7 @@ export default function App() {
                 <Panel title={`Edit Siswa — ${editingStudent.name}`}>
                   <form
                     key={editingStudent.id}
+                    onChange={() => markDirty('editStudent')}
                     onSubmit={async (e) => {
                       e.preventDefault()
                       const fd = new FormData(e.currentTarget)
@@ -1635,6 +1670,7 @@ export default function App() {
                           notes: String(fd.get('notes')),
                           active: fd.get('active') === 'on',
                         })
+                        clearDirty('editStudent')
                         notify('Data siswa diperbarui')
                         setEditingStudent(null)
                         refreshSome(['students','cycles','invoices'])
@@ -1661,7 +1697,7 @@ export default function App() {
                       Siswa aktif
                     </label>
                     <div className="sm:col-span-2 flex justify-end gap-2">
-                      <Button type="button" variant="secondary" onClick={() => setEditingStudent(null)}>
+                      <Button type="button" variant="secondary" onClick={() => guardLeave(() => setEditingStudent(null))}>
                         Batal
                       </Button>
                       <Button type="submit" disabled={!!busy.editStudent || !!busy.editTeacher}>Simpan Perubahan</Button>
@@ -2374,6 +2410,7 @@ export default function App() {
                 <Panel title="Buat Jadwal Sesi">
                   <form
                     noValidate
+                    onChange={() => markDirty('createLesson')}
                     onSubmit={async (e) => {
                       e.preventDefault()
                       setLessonFormErr('')
@@ -2431,6 +2468,7 @@ export default function App() {
                           cycleIds: lessonCycleIds,
                         })
                         const created = res.lessons?.length ?? lessonSessionCount
+                        clearDirty('createLesson')
                         notify(`${fmtNum(created)} jadwal sesi dibuat`)
                         setLessonWarnings(res.warnings || [])
                         setLessonCycleIds([])
@@ -2615,10 +2653,12 @@ export default function App() {
                       <Button
                         type="button"
                         variant="secondary"
-                        onClick={() => {
-                          setShowCreate(false)
-                          setLessonCycleIds([])
-                        }}
+                        onClick={() =>
+                          guardLeave(() => {
+                            setShowCreate(false)
+                            setLessonCycleIds([])
+                          })
+                        }
                       >
                         Batal
                       </Button>
@@ -2684,6 +2724,7 @@ export default function App() {
                           <p className="text-[13.5px] font-semibold flex items-center gap-2">
                             {l.title}
                             {wibDateKey(l.startsAt) === wibTodayYMD() && <Badge tone="warn">Hari ini</Badge>}
+                            {l.status === 'SCHEDULED' && wibDateKey(l.startsAt) === wibTodayYMD(1) && <Badge tone="neutral">Besok</Badge>}
                           </p>
                           <p className="text-xs text-[#65716c] tabular">
                             {fmtDate(l.startsAt)} · {l.teacherName} · {l.location}
@@ -3007,6 +3048,21 @@ export default function App() {
                                 <p className="text-xs text-[#65716c]">{p.cycleName}</p>
                               </div>
                               <div className="flex items-center gap-2">
+                                {isOwner &&
+                                  selectedLesson.lesson.status === 'SCHEDULED' &&
+                                  wibDateKey(selectedLesson.lesson.startsAt) === wibTodayYMD(1) &&
+                                  p.guardianPhone && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const text = `Halo Bapak/Ibu, mengingatkan sesi ${selectedLesson.lesson.title} besok ${fmtDate(selectedLesson.lesson.startsAt)} dengan ${selectedLesson.lesson.teacherName || 'guru'} untuk ${p.studentName}. Sampai jumpa!`
+                                        window.open(waUrl(p.guardianPhone || '', text), '_blank', 'noopener,noreferrer')
+                                      }}
+                                      className="inline-flex items-center h-8 px-3 rounded-xl text-xs font-semibold bg-[#EAF3EE] text-[#316e4d] cursor-pointer"
+                                    >
+                                      Ingatkan via WA
+                                    </button>
+                                  )}
                                 <Badge tone={p.attendance === 'PRESENT' ? 'brand' : 'warn'}>
                                   {p.attendance === 'PRESENT'
                                     ? 'Hadir'
@@ -3548,7 +3604,9 @@ export default function App() {
                         durationMinutes,
                         makeupAbsencePolicy: String(fd.get('makeupAbsencePolicy')) as 'REOPEN' | 'FORFEIT',
                         bankInfo: String(fd.get('bankInfo')),
+                        adminWhatsapp: String(fd.get('adminWhatsapp') || ''),
                       })
+                      clearDirty('settings')
                       notify('Pengaturan disimpan')
                       refreshSome(['settings','audit'])
                     } catch (ex: unknown) {
@@ -3556,6 +3614,7 @@ export default function App() {
                     }
                     })
                   }}
+                  onChange={() => markDirty('settings')}
                   className="grid md:grid-cols-2 gap-4"
                 >
                   <Input name="name" label="Nama Bimbel" defaultValue={settings.name} />
@@ -3607,6 +3666,14 @@ export default function App() {
                       />
                     </label>
                   </div>
+                  <Input
+                    name="adminWhatsapp"
+                    label="No. WhatsApp Admin (untuk konfirmasi pembayaran wali)"
+                    type="tel"
+                    inputMode="tel"
+                    placeholder="081234567890"
+                    defaultValue={settings.adminWhatsapp || ''}
+                  />
                   <div className="md:col-span-2">
                     <Button type="submit" disabled={!!busy.settings} loading={!!busy.settings}>
                       {busy.settings ? 'Menyimpan…' : 'Simpan Pengaturan'}
@@ -3845,6 +3912,7 @@ export default function App() {
             ) : (
               <form
                 noValidate
+                onChange={() => markDirty('wizard')}
                 onSubmit={async (e) => {
                   e.preventDefault()
                   setWizardErr('')
@@ -3874,6 +3942,7 @@ export default function App() {
                         token: res.parentLink?.token || '',
                         cycleId: res.cycle?.id || '',
                       })
+                      clearDirty('wizard')
                       refreshAll()
                     } catch (ex: unknown) {
                       setWizardErr(errMsg(ex, 'Gagal mendaftarkan siswa'))
@@ -3910,7 +3979,7 @@ export default function App() {
                   <span>Sekaligus terbitkan tagihan wali</span>
                 </label>
                 <div className="flex justify-end gap-2 pt-1">
-                  <Button type="button" variant="secondary" onClick={() => setWizardOpen(false)}>
+                  <Button type="button" variant="secondary" onClick={() => guardLeave(() => setWizardOpen(false))}>
                     Batal
                   </Button>
                   <Button type="submit" disabled={!!busy.wizard} loading={!!busy.wizard}>

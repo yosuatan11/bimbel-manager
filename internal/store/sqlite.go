@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS settings (
 	duration_minutes INTEGER,
 	makeup_absence_policy TEXT,
 	bank_info TEXT NOT NULL DEFAULT '',
+	admin_whatsapp TEXT NOT NULL DEFAULT '',
 	updated_at TEXT NOT NULL
 );
 
@@ -335,6 +336,7 @@ CREATE INDEX IF NOT EXISTS idx_teacher_availability_teacher ON teacher_availabil
 	}
 	// Safe additive column migration for existing databases
 	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN bank_info TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN admin_whatsapp TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE parent_links ADD COLUMN token_raw TEXT NOT NULL DEFAULT ''`)
 	// Permanent parent links: version column (idempotent migration).
 	{

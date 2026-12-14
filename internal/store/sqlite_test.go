@@ -147,9 +147,19 @@ func TestFullBimbelWorkflow(t *testing.T) {
 	if len(portal.Reports) != 1 || portal.Reports[0].Topic != "Pecahan Senilai" {
 		t.Fatalf("unexpected portal reports: %+v", portal.Reports)
 	}
+	// Portal memuat riwayat tagihan lunas + sisa pertemuan.
+	if len(portal.Invoices) != 1 || portal.Invoices[0].Status != "PAID" || portal.Invoices[0].PaidAt == nil {
+		t.Fatalf("expected paid invoice history in portal, got %+v", portal.Invoices)
+	}
+	if len(portal.Cycles) != 1 || portal.Cycles[0].RemainingSlots != 3 {
+		t.Fatalf("expected remaining slots 3 in portal, got %+v", portal.Cycles)
+	}
 
-	// 7. Create payout
-	payout, err := st.CreatePayout(ctx, owner.ID, teacher.ID, "PAY-001", nil)
+	// 7. Payout feeIds terpilih: id tidak valid ditolak utuh, id valid dibayar.
+	if _, err := st.CreatePayout(ctx, owner.ID, teacher.ID, "PAY-X", []string{fees[0].ID, "tidak-ada"}); err == nil {
+		t.Fatalf("expected payout with unknown feeId to be rejected")
+	}
+	payout, err := st.CreatePayout(ctx, owner.ID, teacher.ID, "PAY-001", []string{fees[0].ID})
 	if err != nil || payout.Amount != 70000 {
 		t.Fatalf("CreatePayout: %+v (err=%v)", payout, err)
 	}

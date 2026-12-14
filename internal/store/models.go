@@ -30,6 +30,7 @@ type Settings struct {
 	DurationMinutes     *int    `json:"durationMinutes"`
 	MakeupAbsencePolicy *string `json:"makeupAbsencePolicy"`
 	BankInfo            string  `json:"bankInfo"`
+	AdminWhatsapp       string  `json:"adminWhatsapp"`
 	UpdatedAt           string  `json:"updatedAt"`
 }
 
@@ -94,6 +95,7 @@ type Cycle struct {
 	PaymentReference    string  `json:"paymentReference"`
 	CreatedAt           string  `json:"createdAt"`
 	UsedSlots           int     `json:"usedSlots"`
+	RemainingSlots      int     `json:"remainingSlots"`
 	PendingMakeups      int     `json:"pendingMakeups"`
 	State               string  `json:"state"`
 }
@@ -130,6 +132,7 @@ type Participation struct {
 	CycleID       string  `json:"cycleId"`
 	StudentID     string  `json:"studentId,omitempty"`
 	StudentName   string  `json:"studentName,omitempty"`
+	GuardianPhone string  `json:"guardianPhone,omitempty"`
 	CycleName     string  `json:"cycleName,omitempty"`
 	Attendance    *string `json:"attendance"`
 	NotifiedAt    *string `json:"notifiedAt"`

@@ -31,6 +31,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if currentUser(r).Role != "OWNER" {
 		st.BankInfo = ""
+		st.AdminWhatsapp = ""
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -286,6 +287,11 @@ func (h *Handler) getLessonDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
+	if u.Role == "TEACHER" {
+		for i := range out.Participants {
+			out.Participants[i].GuardianPhone = ""
+		}
+	}
 	if u.Role == "TEACHER" && out.Lesson.TeacherID != u.ID {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "akses sesi hanya untuk guru pengampu"})
 		return

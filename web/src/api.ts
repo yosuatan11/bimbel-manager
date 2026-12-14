@@ -19,6 +19,7 @@ export interface Settings {
   durationMinutes: number | null
   makeupAbsencePolicy: 'REOPEN' | 'FORFEIT' | null
   bankInfo: string
+  adminWhatsapp: string
 }
 
 export interface DashboardSummary {
@@ -60,6 +61,7 @@ export interface Cycle {
   paymentMethod: string
   paymentReference: string
   usedSlots: number
+  remainingSlots?: number
   pendingMakeups: number
   state: string
 }
@@ -104,6 +106,7 @@ export interface Participation {
   cycleId: string
   studentId?: string
   studentName?: string
+  guardianPhone?: string
   cycleName?: string
   attendance: 'PRESENT' | 'ABSENT' | null
   notifiedAt: string | null
