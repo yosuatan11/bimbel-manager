@@ -34,6 +34,11 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Mount("/", api.NewRouter(st))
+	r.Get("/manual", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(bimbel.ManualHTML)
+	})
 
 	distFS, err := fs.Sub(bimbel.WebDist, "web/dist")
 	if err != nil {
