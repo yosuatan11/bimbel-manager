@@ -236,11 +236,8 @@ export default function App() {
 
   const notify = useCallback((m: string) => setToast(m), [])
 
-  useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => setToast(null), 2800)
-    return () => clearTimeout(timer)
-  }, [toast])
+  // Toast bersifat sticky: tetap tampil sampai ditutup manual (tombol x)
+  // atau diganti notifikasi berikutnya, supaya user yakin data sudah tersimpan.
 
   const refreshAll = useCallback(async () => {
     const seq = ++refreshSeqRef.current
@@ -4446,9 +4443,18 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-5 right-5 z-50 bg-[#141c18] text-white text-[13px] font-medium px-4 py-2.5 rounded-xl shadow-lg"
+          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[70] flex items-start gap-2.5 bg-[#141c18] text-white text-sm font-medium pl-4 pr-2 py-3 rounded-xl shadow-2xl border border-emerald-400/40 max-w-[calc(100vw-2rem)]"
         >
-          {toast}
+          <span aria-hidden className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-[11px] font-bold">✓</span>
+          <span className="pt-0.5">{toast}</span>
+          <button
+            type="button"
+            aria-label="Tutup notifikasi"
+            onClick={() => setToast(null)}
+            className="shrink-0 rounded-lg px-2 py-0.5 text-white/70 hover:bg-white/10 hover:text-white"
+          >
+            ✕
+          </button>
         </div>
       )}
     </div>
