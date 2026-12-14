@@ -172,15 +172,17 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeErr(w http.ResponseWriter, err error) {
 	if domain.IsForbiddenError(err) {
+		log.Printf("err 403 %s", err.Error())
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
 	if domain.IsBusinessError(err) {
+		log.Printf("err 400 %s", err.Error())
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	// Do not leak internal error details (SQL, paths) to clients.
-	log.Printf("internal error: %v", err)
+	log.Printf("err 500 %v", err)
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "terjadi kesalahan pada server, silakan coba lagi"})
 }
 
