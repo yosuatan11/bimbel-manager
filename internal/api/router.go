@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"bimbel/internal/domain"
 	"bimbel/internal/store"
@@ -30,6 +31,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
+	r.Use(requestTimingLog)
 	// NOTE: middleware.RealIP is intentionally not used; it trusts forwarded
 	// headers from any peer, which would let clients spoof the rate-limit IP.
 	// clientIP() below only honors X-Forwarded-For from a loopback peer
@@ -226,4 +228,35 @@ func isHTTPS(r *http.Request) bool {
 		return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	}
 	return false
+}
+
+// requestTimingLog mencatat durasi request mutasi (POST/PUT/DELETE) dan
+// request apa pun yang lambat (>300ms) ke log server, supaya keluhan
+// "save lambat" bisa dilacak dari log container. Path parent portal
+// disamarkan agar token tidak masuk log.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func requestTimingLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		dur := time.Since(start)
+		isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead
+		if isMutation || dur > 300*time.Millisecond {
+			path := r.URL.Path
+			if strings.HasPrefix(path, "/p/") || strings.HasPrefix(path, "/api/p/") {
+				path = "/p/[token]"
+			}
+			log.Printf("req %s %s %d %dms", r.Method, path, rec.status, dur.Milliseconds())
+		}
+	})
 }
