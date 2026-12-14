@@ -7,3 +7,6 @@ var WebDist embed.FS
 
 //go:embed manual.html
 var ManualHTML []byte
+
+//go:embed manual.pdf
+var ManualPDF []byte

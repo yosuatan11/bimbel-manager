@@ -34,6 +34,12 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Mount("/", api.NewRouter(st))
+	r.Get("/manual.pdf", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `inline; filename="USER_MANUAL_BIMBEL.pdf"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(bimbel.ManualPDF)
+	})
 	r.Get("/manual", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
