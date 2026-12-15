@@ -76,6 +76,16 @@ const num = (fd: FormData, name: string, fallback = 0) => {
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: WIB_TZ })
 const serviceLabel = (v: string) => (v === 'GROUP' ? 'Kelompok' : v === 'PRIVATE' ? 'Privat' : v)
+// Honor guru nominal tetap per siswa per sesi: default dari pengaturan.
+const defaultFee = (settings: Settings | null, service: string) =>
+  service === 'PRIVATE' ? settings?.privateFee ?? 0 : settings?.groupFee ?? 0
+// Baca input nominal opsional: kosong = undefined (backend pakai default),
+// terisi (termasuk 0) = nilai eksplisit pilihan owner.
+const optNum = (fd: FormData, name: string) => {
+  const raw = String(fd.get(name) ?? '').trim()
+  return raw === '' ? undefined : num(fd, name)
+}
+const feeValid = (fee: number | undefined) => fee === undefined || (fee >= 0 && fee <= 10000000)
 const roleLabel = (v: string) => (v === 'OWNER' ? 'Pemilik' : v === 'TEACHER' ? 'Guru' : v)
 const reportStatusLabel = (v: Report['status']) =>
   v === 'APPROVED' ? 'Disetujui' : v === 'SUBMITTED' ? 'Menunggu Review' : v === 'REVISION' ? 'Perlu Revisi' : 'Draft'
@@ -183,6 +193,10 @@ export default function App() {
   const [payoutTeacherId, setPayoutTeacherId] = useState('')
   const [selectedFeeIds, setSelectedFeeIds] = useState<string[]>([])
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardTemplateId, setWizardTemplateId] = useState('')
+  const [cycleTemplateId, setCycleTemplateId] = useState('')
+  const [cycleService, setCycleService] = useState('')
+  const [pkgService, setPkgService] = useState<'GROUP' | 'PRIVATE'>('GROUP')
   const [wizardErr, setWizardErr] = useState('')
   const [wizardDone, setWizardDone] = useState<{ studentName: string; phone: string; guardian: string; token: string; cycleId: string } | null>(null)
   const [selectedClass, setSelectedClass] = useState<{
@@ -1586,6 +1600,11 @@ export default function App() {
                           setErr('Jumlah pertemuan harus 1–100.')
                           return
                         }
+                        const feePerSession = optNum(fd, 'feePerSession')
+                        if (!feeValid(feePerSession)) {
+                          setErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
+                          return
+                        }
                         const cycleBody = {
                           studentId,
                           templateId,
@@ -1593,6 +1612,7 @@ export default function App() {
                           service: fd.get('service'),
                           price,
                           total,
+                          feePerSession,
                         }
                         await withBusy('createCycle', async () => {
                           try {
@@ -1604,6 +1624,8 @@ export default function App() {
                               notify('Paket belajar dibuat')
                             }
                             form.reset()
+                            setCycleTemplateId('')
+                            setCycleService('')
                             refreshSome(['cycles','invoices','summary','audit'])
                           } catch (ex: unknown) {
                             setErr(errMsg(ex, 'Gagal membuat paket'))
@@ -1620,7 +1642,12 @@ export default function App() {
                           </option>
                         ))}
                       </Select>
-                      <Select name="templateId" label="Pilihan Paket (opsional)">
+                      <Select
+                        name="templateId"
+                        label="Pilihan Paket (opsional)"
+                        value={cycleTemplateId}
+                        onChange={(e) => setCycleTemplateId(e.target.value)}
+                      >
                         <option value="">Isi manual atau pilih template...</option>
                         {packages.filter((p) => p.active).map((p) => (
                           <option key={p.id} value={p.id}>
@@ -1630,7 +1657,12 @@ export default function App() {
                       </Select>
                       <div className="grid grid-cols-2 gap-3">
                         <Input name="name" label="Nama Paket" placeholder="Matematika 4x" />
-                        <Select name="service" label="Layanan">
+                        <Select
+                          name="service"
+                          label="Layanan"
+                          value={cycleService}
+                          onChange={(e) => setCycleService(e.target.value)}
+                        >
                           <option value="">Sesuai template</option>
                           <option value="GROUP">Kelompok</option>
                           <option value="PRIVATE">Privat</option>
@@ -1638,6 +1670,29 @@ export default function App() {
                         <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" />
                         <NumberInput name="total" label="Pertemuan" placeholder="4" />
                       </div>
+                      {(() => {
+                        const tpl = packages.find((p) => p.id === cycleTemplateId)
+                        const feeDefault = tpl
+                          ? tpl.feePerSession > 0
+                            ? tpl.feePerSession
+                            : defaultFee(settings, tpl.service)
+                          : defaultFee(settings, cycleService || 'GROUP')
+                        return (
+                          <div className="space-y-1.5">
+                            <NumberInput
+                              key={`cycle-fee-${cycleTemplateId}-${cycleService}`}
+                              name="feePerSession"
+                              label="Honor Guru per Siswa per Sesi (Rp)"
+                              placeholder="75.000"
+                              defaultValue={feeDefault}
+                            />
+                            <p className="text-[11px] text-[#65716c]">
+                              Terisi otomatis dari pilihan paket/pengaturan dan terkunci untuk paket ini; boleh
+                              diubah sebelum disimpan. Kosongkan untuk mengikuti default.
+                            </p>
+                          </div>
+                        )
+                      })()}
                       {isOwner && (
                         <label className="flex items-center gap-2 text-xs text-[#4c5751] cursor-pointer">
                           <input type="checkbox" name="autoInvoice" defaultChecked className="accent-[#316e4d]" />
@@ -1810,6 +1865,13 @@ export default function App() {
                                           style={{ width: `${pct}%` }}
                                         />
                                       </div>
+                                      {isOwner && (
+                                        <p className="text-[11px] text-[#65716c] tabular">
+                                          {c.feePerSession > 0
+                                            ? `Honor guru ${rp(c.feePerSession)}/siswa/sesi`
+                                            : 'Honor guru: skema lama / belum diatur'}
+                                        </p>
+                                      )}
                                     </div>
                                   )
                                 })
@@ -1928,6 +1990,13 @@ export default function App() {
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
+                            {isOwner && (
+                              <p className="text-[11px] text-[#65716c] tabular">
+                                {c.feePerSession > 0
+                                  ? `Honor guru ${rp(c.feePerSession)}/siswa/sesi`
+                                  : 'Honor guru: skema lama / belum diatur'}
+                              </p>
+                            )}
                           </div>
                         )
                       })}
@@ -2075,12 +2144,17 @@ export default function App() {
                         const fd = new FormData(form)
                         const price = num(fd, 'price')
                         const total = num(fd, 'total')
+                        const feePerSession = optNum(fd, 'feePerSession')
                         if (price <= 0) {
                           setErr('Harga pilihan paket harus lebih dari Rp 0.')
                           return
                         }
                         if (total < 1 || total > 100) {
                           setErr('Jumlah pertemuan harus 1–100.')
+                          return
+                        }
+                        if (!feeValid(feePerSession)) {
+                          setErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
                           return
                         }
                         await withBusy('createPackage', async () => {
@@ -2090,6 +2164,7 @@ export default function App() {
                             service: String(fd.get('service')) as 'GROUP' | 'PRIVATE',
                             price,
                             total,
+                            feePerSession,
                           })
                           notify('Pilihan paket ditambahkan')
                           form.reset()
@@ -2102,13 +2177,31 @@ export default function App() {
                       className="space-y-3"
                     >
                       <Input name="name" label="Nama Paket" required />
-                      <Select name="service" label="Layanan" required>
+                      <Select
+                        name="service"
+                        label="Layanan"
+                        required
+                        value={pkgService}
+                        onChange={(e) => setPkgService(e.target.value as 'GROUP' | 'PRIVATE')}
+                      >
                         <option value="GROUP">Kelompok</option>
                         <option value="PRIVATE">Privat</option>
                       </Select>
                       <div className="grid grid-cols-2 gap-3">
                         <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" required />
                         <NumberInput name="total" label="Jumlah Pertemuan" placeholder="4" required />
+                      </div>
+                      <div className="space-y-1.5">
+                        <NumberInput
+                          key={`pkg-fee-${pkgService}`}
+                          name="feePerSession"
+                          label="Honor Guru per Siswa per Sesi (Rp)"
+                          placeholder="75.000"
+                          defaultValue={defaultFee(settings, pkgService)}
+                        />
+                        <p className="text-[11px] text-[#65716c]">
+                          Terisi otomatis dari pengaturan sesuai layanan; boleh diubah khusus untuk paket ini.
+                        </p>
                       </div>
                       <Button type="submit" disabled={!!busy.createPackage} loading={!!busy.createPackage}>{busy.createPackage ? 'Menyimpan…' : 'Simpan Paket'}</Button>
                     </form>
@@ -2286,6 +2379,13 @@ export default function App() {
                               {serviceLabel(p.service)} · {fmtNum(p.total)} pertemuan
                               {!p.active && ' · tidak ditawarkan untuk paket baru'}
                             </p>
+                            {isOwner && (
+                              <p className="text-xs text-[#65716c] tabular">
+                                {p.feePerSession > 0
+                                  ? `Honor guru ${rp(p.feePerSession)}/siswa/sesi`
+                                  : 'Honor guru belum diatur (Rp 0)'}
+                              </p>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-[13.5px] font-bold tabular text-[#316e4d]">{rp(p.price)}</span>
@@ -2320,6 +2420,7 @@ export default function App() {
                                           service: p.service,
                                           price: p.price,
                                           total: p.total,
+                                          feePerSession: p.feePerSession,
                                           active: !p.active,
                                         })
                                         notify(
@@ -3576,12 +3677,12 @@ export default function App() {
                   onSubmit={async (e) => {
                     e.preventDefault()
                     const fd = new FormData(e.currentTarget)
-                    const groupPercent = num(fd, 'groupPercent')
-                    const privatePercent = num(fd, 'privatePercent')
+                    const groupFee = num(fd, 'groupFee')
+                    const privateFee = num(fd, 'privateFee')
                     const linkDays = num(fd, 'linkDays')
                     const durationMinutes = num(fd, 'durationMinutes')
-                    if (groupPercent < 0 || groupPercent > 100 || privatePercent < 0 || privatePercent > 100) {
-                      setErr('Persen honor guru harus 0–100.')
+                    if (!feeValid(groupFee) || !feeValid(privateFee)) {
+                      setErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
                       return
                     }
                     if (linkDays < 1) {
@@ -3596,8 +3697,8 @@ export default function App() {
                     try {
                       await api.updateSettings({
                         name: String(fd.get('name')),
-                        groupPercent,
-                        privatePercent,
+                        groupFee,
+                        privateFee,
                         maxMakeups: num(fd, 'maxMakeups'),
                         minNoticeHours: num(fd, 'minNoticeHours'),
                         linkDays,
@@ -3626,12 +3727,31 @@ export default function App() {
                     <option value="REOPEN">Dapat dijadwalkan ulang</option>
                     <option value="FORFEIT">Hangus</option>
                   </Select>
-                  <NumberInput name="groupPercent" label="Honor Guru Group (%)" defaultValue={settings.groupPercent} />
-                  <NumberInput
-                    name="privatePercent"
-                    label="Honor Guru Private (%)"
-                    defaultValue={settings.privatePercent}
-                  />
+                  <div className="space-y-1.5">
+                    <NumberInput
+                      name="groupFee"
+                      label="Honor Guru Kelompok per Siswa per Sesi (Rp)"
+                      placeholder="25.000"
+                      defaultValue={settings.groupFee}
+                    />
+                    <p className="text-[11px] text-[#65716c]">
+                      Nominal tetap untuk tiap siswa yang hadir dalam satu sesi kelompok. Isi Rp 0 bila honor
+                      belum ingin dibentuk.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <NumberInput
+                      name="privateFee"
+                      label="Honor Guru Privat per Siswa per Sesi (Rp)"
+                      placeholder="75.000"
+                      defaultValue={settings.privateFee}
+                    />
+                    <p className="text-[11px] text-[#65716c]">
+                      Nominal tetap untuk satu sesi privat. Nominal Rp 0 berarti honor guru tidak terbentuk.
+                      Paket siswa yang sudah berjalan tidak berubah; nominal baru berlaku untuk paket yang
+                      dibuat setelahnya.
+                    </p>
+                  </div>
                   <NumberInput
                     name="maxMakeups"
                     label="Kuota Pengganti per Paket"
@@ -3922,15 +4042,20 @@ export default function App() {
                   const guardianName = String(fd.get('guardianName') || '').trim()
                   const guardianPhone = String(fd.get('guardianPhone') || '').trim()
                   const templateId = String(fd.get('templateId') || '')
+                  const feePerSession = optNum(fd, 'feePerSession')
                   if (!name || !guardianName || !guardianPhone || !templateId) {
                     setWizardErr('Lengkapi Nama Siswa, Nama Wali, No. HP Wali, dan Pilihan Paket.')
+                    return
+                  }
+                  if (!feeValid(feePerSession)) {
+                    setWizardErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
                     return
                   }
                   await withBusy('wizard', async () => {
                     try {
                       const res = await api.wizardRegister({
                         student: { name, level, guardianName, guardianPhone },
-                        cycle: { templateId },
+                        cycle: { templateId, feePerSession },
                         createInvoice: fd.get('autoInvoice') === 'on',
                         invoiceDueDate: wibTodayYMD(7),
                         createParentLink: true,
@@ -3966,7 +4091,13 @@ export default function App() {
                   <Input name="guardianName" label="Nama Wali *" required />
                   <Input name="guardianPhone" label="No. HP Wali *" type="tel" inputMode="tel" required />
                 </div>
-                <Select name="templateId" label="Paket Belajar *" required>
+                <Select
+                  name="templateId"
+                  label="Paket Belajar *"
+                  required
+                  value={wizardTemplateId}
+                  onChange={(e) => setWizardTemplateId(e.target.value)}
+                >
                   <option value="">Pilih template paket...</option>
                   {packages.filter((p) => p.active).map((p) => (
                     <option key={p.id} value={p.id}>
@@ -3974,6 +4105,26 @@ export default function App() {
                     </option>
                   ))}
                 </Select>
+                {(() => {
+                  const tpl = packages.find((p) => p.id === wizardTemplateId)
+                  if (!tpl) return null
+                  const feeDefault =
+                    tpl.feePerSession > 0 ? tpl.feePerSession : defaultFee(settings, tpl.service)
+                  return (
+                    <div className="space-y-1.5">
+                      <NumberInput
+                        key={`wizard-fee-${wizardTemplateId}`}
+                        name="feePerSession"
+                        label="Honor Guru per Siswa per Sesi (Rp)"
+                        placeholder="75.000"
+                        defaultValue={feeDefault}
+                      />
+                      <p className="text-[11px] text-[#65716c]">
+                        Terisi otomatis dari pilihan paket/pengaturan; boleh diubah untuk siswa ini.
+                      </p>
+                    </div>
+                  )
+                })()}
                 <label className="flex items-center gap-2 text-xs text-[#4c5751] cursor-pointer">
                   <input type="checkbox" name="autoInvoice" defaultChecked className="accent-[#316e4d]" />
                   <span>Sekaligus terbitkan tagihan wali</span>
@@ -4309,6 +4460,11 @@ export default function App() {
                   ? ' (habis)'
                   : ` (sisa ${fmtNum(renewTarget.cycle.total - renewTarget.cycle.usedSlots)})`}
               </p>
+              <p className="text-[#65716c] tabular">
+                {renewTarget.cycle.feePerSession > 0
+                  ? `Honor guru ${rp(renewTarget.cycle.feePerSession)}/siswa/sesi ikut disalin ke paket baru.`
+                  : 'Paket ini skema honor lama; paket baru memakai nominal honor dari pengaturan.'}
+              </p>
               <p className="text-[#65716c]">Paket baru dibuat dengan harga dan jumlah pertemuan yang sama.</p>
             </div>
             {modalErr && (
@@ -4400,6 +4556,7 @@ export default function App() {
               const name = String(fd.get('name') || '').trim()
               const price = num(fd, 'price')
               const total = num(fd, 'total')
+              const feePerSession = optNum(fd, 'feePerSession')
               if (!name) {
                 setModalErr('Nama paket wajib diisi.')
                 return
@@ -4412,6 +4569,10 @@ export default function App() {
                 setModalErr('Jumlah pertemuan harus 1–100.')
                 return
               }
+              if (!feeValid(feePerSession)) {
+                setModalErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
+                return
+              }
               setModalErr('')
               await withBusy('editPackage', async () => {
                 try {
@@ -4420,6 +4581,7 @@ export default function App() {
                     service: String(fd.get('service')) as 'GROUP' | 'PRIVATE',
                     price,
                     total,
+                    feePerSession,
                     active: fd.get('active') === 'on',
                   })
                   notify(`Pilihan paket ${name} diperbarui`)
@@ -4444,6 +4606,17 @@ export default function App() {
             <div className="grid grid-cols-2 gap-3">
               <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" required defaultValue={editingPackage.price} />
               <NumberInput name="total" label="Jumlah Pertemuan" placeholder="4" required defaultValue={editingPackage.total} />
+            </div>
+            <div className="space-y-1.5">
+              <NumberInput
+                name="feePerSession"
+                label="Honor Guru per Siswa per Sesi (Rp)"
+                placeholder="75.000"
+                defaultValue={editingPackage.feePerSession}
+              />
+              <p className="text-[11px] text-[#65716c]">
+                Berlaku untuk paket siswa baru dari pilihan ini; paket yang sudah berjalan tidak berubah.
+              </p>
             </div>
             <label className="flex items-center gap-2 text-xs text-[#4c5751] cursor-pointer">
               <input type="checkbox" name="active" defaultChecked={editingPackage.active} className="accent-[#316e4d]" />

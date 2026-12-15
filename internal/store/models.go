@@ -24,6 +24,8 @@ type Settings struct {
 	Name                string  `json:"name"`
 	GroupPercent        int     `json:"groupPercent"`
 	PrivatePercent      int     `json:"privatePercent"`
+	GroupFee            int     `json:"groupFee"`
+	PrivateFee          int     `json:"privateFee"`
 	MaxMakeups          *int    `json:"maxMakeups"`
 	MinNoticeHours      *int    `json:"minNoticeHours"`
 	LinkDays            *int    `json:"linkDays"`
@@ -68,13 +70,14 @@ type Membership struct {
 }
 
 type PackageTemplate struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Service   string `json:"service"`
-	Price     int    `json:"price"`
-	Total     int    `json:"total"`
-	Active    bool   `json:"active"`
-	CreatedAt string `json:"createdAt"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Service       string `json:"service"`
+	Price         int    `json:"price"`
+	Total         int    `json:"total"`
+	FeePerSession int    `json:"feePerSession"`
+	Active        bool   `json:"active"`
+	CreatedAt     string `json:"createdAt"`
 }
 
 type Cycle struct {
@@ -86,6 +89,7 @@ type Cycle struct {
 	Price               int     `json:"price"`
 	Total               int     `json:"total"`
 	TeacherPercent      int     `json:"teacherPercent"`
+	FeePerSession       int     `json:"feePerSession"`
 	MaxMakeups          int     `json:"maxMakeups"`
 	MinNoticeHours      int     `json:"minNoticeHours"`
 	MakeupAbsencePolicy string  `json:"makeupAbsencePolicy"`

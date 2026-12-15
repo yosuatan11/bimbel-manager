@@ -888,6 +888,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		cycles[i].PaymentMethod = ""
 		cycles[i].PaymentReference = ""
 		cycles[i].TeacherPercent = 0
+		cycles[i].FeePerSession = 0
 	}
 	for i := range reports {
 		reports[i].ReviewNote = ""

@@ -13,6 +13,8 @@ export interface Settings {
   name: string
   groupPercent: number
   privatePercent: number
+  groupFee: number
+  privateFee: number
   maxMakeups: number | null
   minNoticeHours: number | null
   linkDays: number | null
@@ -53,6 +55,7 @@ export interface Cycle {
   price: number
   total: number
   teacherPercent: number
+  feePerSession: number
   maxMakeups: number
   minNoticeHours: number
   makeupAbsencePolicy: string
@@ -82,6 +85,7 @@ export interface PackageTemplate {
   service: 'GROUP' | 'PRIVATE'
   price: number
   total: number
+  feePerSession: number
   active: boolean
 }
 
@@ -294,7 +298,7 @@ export const api = {
     req<PackageTemplate>('/api/packages', { method: 'POST', body: JSON.stringify(body) }),
   updatePackage: (
     id: string,
-    body: { name: string; service: 'GROUP' | 'PRIVATE'; price: number; total: number; active: boolean },
+    body: { name: string; service: 'GROUP' | 'PRIVATE'; price: number; total: number; feePerSession?: number; active: boolean },
   ) => req<PackageTemplate>(`/api/packages/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   lessons: () => req<Lesson[]>('/api/lessons'),
   lessonDetail: (id: string) =>

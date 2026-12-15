@@ -128,6 +128,8 @@ CREATE TABLE IF NOT EXISTS settings (
 	name TEXT NOT NULL DEFAULT 'Bimbel Agape',
 	group_percent INTEGER NOT NULL DEFAULT 30,
 	private_percent INTEGER NOT NULL DEFAULT 70,
+	group_fee INTEGER NOT NULL DEFAULT 0,
+	private_fee INTEGER NOT NULL DEFAULT 0,
 	max_makeups INTEGER,
 	min_notice_hours INTEGER,
 	link_days INTEGER,
@@ -174,6 +176,7 @@ CREATE TABLE IF NOT EXISTS package_templates (
 	service TEXT NOT NULL CHECK (service IN ('GROUP', 'PRIVATE')),
 	price INTEGER NOT NULL CHECK (price >= 0),
 	total INTEGER NOT NULL CHECK (total >= 1),
+	fee_per_session INTEGER NOT NULL DEFAULT 0,
 	active INTEGER NOT NULL DEFAULT 1,
 	created_at TEXT NOT NULL
 );
@@ -186,6 +189,7 @@ CREATE TABLE IF NOT EXISTS cycles (
 	price INTEGER NOT NULL CHECK (price >= 0),
 	total INTEGER NOT NULL CHECK (total >= 1),
 	teacher_percent INTEGER NOT NULL CHECK (teacher_percent >= 0 AND teacher_percent <= 100),
+	fee_per_session INTEGER NOT NULL DEFAULT 0,
 	max_makeups INTEGER NOT NULL CHECK (max_makeups >= 0),
 	min_notice_hours INTEGER NOT NULL CHECK (min_notice_hours >= 0),
 	makeup_absence_policy TEXT NOT NULL CHECK (makeup_absence_policy IN ('REOPEN', 'FORFEIT')),
@@ -337,6 +341,11 @@ CREATE INDEX IF NOT EXISTS idx_teacher_availability_teacher ON teacher_availabil
 	// Safe additive column migration for existing databases
 	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN bank_info TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN admin_whatsapp TEXT NOT NULL DEFAULT ''`)
+	// Honor guru nominal tetap per siswa per sesi (menggantikan persentase).
+	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN group_fee INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE settings ADD COLUMN private_fee INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE package_templates ADD COLUMN fee_per_session INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN fee_per_session INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE parent_links ADD COLUMN token_raw TEXT NOT NULL DEFAULT ''`)
 	// Permanent parent links: version column (idempotent migration).
 	{

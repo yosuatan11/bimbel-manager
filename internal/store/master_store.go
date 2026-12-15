@@ -10,13 +10,31 @@ import (
 	"bimbel/internal/domain"
 )
 
+// maxFeePerSession membatasi nominal honor guru per siswa per sesi.
+const maxFeePerSession = 10000000
+
+func validateFeePerSession(fee int) error {
+	if fee < 0 || fee > maxFeePerSession {
+		return domain.NewBusinessError("Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.")
+	}
+	return nil
+}
+
+// defaultFeePerSession mengambil nominal default dari pengaturan sesuai layanan.
+func defaultFeePerSession(st Settings, service string) int {
+	if service == "PRIVATE" {
+		return st.PrivateFee
+	}
+	return st.GroupFee
+}
+
 func (s *SQLiteStore) GetSettings(ctx context.Context) (Settings, error) {
 	var st Settings
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
+		SELECT id, name, group_percent, private_percent, group_fee, private_fee, max_makeups, min_notice_hours,
 		       link_days, duration_minutes, makeup_absence_policy, bank_info, admin_whatsapp, updated_at
 		FROM settings WHERE id = 'main'
-	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
+	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.GroupFee, &st.PrivateFee, &st.MaxMakeups,
 		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.AdminWhatsapp, &st.UpdatedAt)
 	return st, err
 }
@@ -25,6 +43,8 @@ type UpdateSettingsInput struct {
 	Name                string  `json:"name"`
 	GroupPercent        int     `json:"groupPercent"`
 	PrivatePercent      int     `json:"privatePercent"`
+	GroupFee            *int    `json:"groupFee"`
+	PrivateFee          *int    `json:"privateFee"`
 	MaxMakeups          *int    `json:"maxMakeups"`
 	MinNoticeHours      *int    `json:"minNoticeHours"`
 	LinkDays            *int    `json:"linkDays"`
@@ -39,8 +59,15 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 	if in.Name == "" {
 		return Settings{}, domain.NewBusinessError("Nama bimbel wajib diisi.")
 	}
-	if in.GroupPercent < 0 || in.GroupPercent > 100 || in.PrivatePercent < 0 || in.PrivatePercent > 100 {
-		return Settings{}, domain.NewBusinessError("Persentase guru harus antara 0 sampai 100.")
+	if in.GroupFee != nil {
+		if err := validateFeePerSession(*in.GroupFee); err != nil {
+			return Settings{}, err
+		}
+	}
+	if in.PrivateFee != nil {
+		if err := validateFeePerSession(*in.PrivateFee); err != nil {
+			return Settings{}, err
+		}
 	}
 	if in.MaxMakeups != nil && (*in.MaxMakeups < 0 || *in.MaxMakeups > 100) {
 		return Settings{}, domain.NewBusinessError("Kuota pengganti tidak boleh negatif.")
@@ -64,13 +91,28 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Nominal honor: kosong (nil) berarti pertahankan nilai tersimpan, agar
+	// klien lama yang hanya mengirim persentase tidak mereset nominal ke 0.
+	current, err := getSettingsTx(ctx, tx)
+	if err != nil {
+		return Settings{}, err
+	}
+	groupFee := current.GroupFee
+	if in.GroupFee != nil {
+		groupFee = *in.GroupFee
+	}
+	privateFee := current.PrivateFee
+	if in.PrivateFee != nil {
+		privateFee = *in.PrivateFee
+	}
+
 	now := nowUTC()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE settings
-		SET name = ?, group_percent = ?, private_percent = ?, max_makeups = ?, min_notice_hours = ?,
+		SET name = ?, group_fee = ?, private_fee = ?, max_makeups = ?, min_notice_hours = ?,
 		    link_days = ?, duration_minutes = ?, makeup_absence_policy = ?, bank_info = ?, admin_whatsapp = ?, updated_at = ?
 		WHERE id = 'main'
-	`, in.Name, in.GroupPercent, in.PrivatePercent, in.MaxMakeups, in.MinNoticeHours,
+	`, in.Name, groupFee, privateFee, in.MaxMakeups, in.MinNoticeHours,
 		in.LinkDays, in.DurationMinutes, in.MakeupAbsencePolicy, strings.TrimSpace(in.BankInfo), strings.TrimSpace(in.AdminWhatsapp), now); err != nil {
 		return Settings{}, err
 	}
@@ -252,6 +294,8 @@ func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentI
 		for i := range detail.Cycles {
 			detail.Cycles[i].PaymentMethod = ""
 			detail.Cycles[i].PaymentReference = ""
+			detail.Cycles[i].TeacherPercent = 0
+			detail.Cycles[i].FeePerSession = 0
 		}
 	}
 	return detail, nil
@@ -550,7 +594,7 @@ func (s *SQLiteStore) RemoveClassMember(ctx context.Context, actorID, classID, s
 
 func (s *SQLiteStore) ListPackages(ctx context.Context) ([]PackageTemplate, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, service, price, total, active, created_at
+		SELECT id, name, service, price, total, fee_per_session, active, created_at
 		FROM package_templates ORDER BY active DESC, service ASC, name ASC
 	`)
 	if err != nil {
@@ -561,7 +605,7 @@ func (s *SQLiteStore) ListPackages(ctx context.Context) ([]PackageTemplate, erro
 	for rows.Next() {
 		var p PackageTemplate
 		var activeInt int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Service, &p.Price, &p.Total, &activeInt, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Service, &p.Price, &p.Total, &p.FeePerSession, &activeInt, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		p.Active = activeInt == 1
@@ -575,7 +619,10 @@ type PackageInput struct {
 	Service string `json:"service"`
 	Price   int    `json:"price"`
 	Total   int    `json:"total"`
-	Active  *bool  `json:"active"`
+	// FeePerSession: honor guru nominal per siswa per sesi. Nil pada buat =
+	// ikuti pengaturan sesuai layanan; nil pada edit = pertahankan nilai lama.
+	FeePerSession *int  `json:"feePerSession"`
+	Active        *bool `json:"active"`
 }
 
 func (s *SQLiteStore) CreatePackage(ctx context.Context, actorID string, in PackageInput) (PackageTemplate, error) {
@@ -589,6 +636,11 @@ func (s *SQLiteStore) CreatePackage(ctx context.Context, actorID string, in Pack
 	if err := validatePriceTotal(in.Price, in.Total); err != nil {
 		return PackageTemplate{}, err
 	}
+	if in.FeePerSession != nil {
+		if err := validateFeePerSession(*in.FeePerSession); err != nil {
+			return PackageTemplate{}, err
+		}
+	}
 
 	tx, err := s.beginTx(ctx)
 	if err != nil {
@@ -596,12 +648,23 @@ func (s *SQLiteStore) CreatePackage(ctx context.Context, actorID string, in Pack
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	feePerSession := 0
+	if in.FeePerSession != nil {
+		feePerSession = *in.FeePerSession
+	} else {
+		st, err := getSettingsTx(ctx, tx)
+		if err != nil {
+			return PackageTemplate{}, err
+		}
+		feePerSession = defaultFeePerSession(st, in.Service)
+	}
+
 	id := newID()
 	now := nowUTC()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO package_templates (id, name, service, price, total, active, created_at)
-		VALUES (?, ?, ?, ?, ?, 1, ?)
-	`, id, in.Name, in.Service, in.Price, in.Total, now); err != nil {
+		INSERT INTO package_templates (id, name, service, price, total, fee_per_session, active, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+	`, id, in.Name, in.Service, in.Price, in.Total, feePerSession, now); err != nil {
 		return PackageTemplate{}, err
 	}
 	if err := logAudit(tx, actorID, "CREATE_PACKAGE", id, "Menambah template paket "+in.Name); err != nil {
@@ -610,7 +673,7 @@ func (s *SQLiteStore) CreatePackage(ctx context.Context, actorID string, in Pack
 	if err := tx.Commit(); err != nil {
 		return PackageTemplate{}, err
 	}
-	return PackageTemplate{ID: id, Name: in.Name, Service: in.Service, Price: in.Price, Total: in.Total, Active: true, CreatedAt: now}, nil
+	return PackageTemplate{ID: id, Name: in.Name, Service: in.Service, Price: in.Price, Total: in.Total, FeePerSession: feePerSession, Active: true, CreatedAt: now}, nil
 }
 
 // UpdatePackage edits a package template. Active is optional: when nil the
@@ -627,6 +690,11 @@ func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID stri
 	if err := validatePriceTotal(in.Price, in.Total); err != nil {
 		return PackageTemplate{}, err
 	}
+	if in.FeePerSession != nil {
+		if err := validateFeePerSession(*in.FeePerSession); err != nil {
+			return PackageTemplate{}, err
+		}
+	}
 
 	tx, err := s.beginTx(ctx)
 	if err != nil {
@@ -637,10 +705,10 @@ func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID stri
 	var current PackageTemplate
 	var activeInt int
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, name, service, price, total, active, created_at
+		SELECT id, name, service, price, total, fee_per_session, active, created_at
 		FROM package_templates WHERE id = ?
 	`, packageID).Scan(&current.ID, &current.Name, &current.Service, &current.Price,
-		&current.Total, &activeInt, &current.CreatedAt)
+		&current.Total, &current.FeePerSession, &activeInt, &current.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PackageTemplate{}, domain.NewBusinessError("Template paket tidak ditemukan.")
 	}
@@ -655,10 +723,14 @@ func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID stri
 	if active {
 		activeVal = 1
 	}
+	feePerSession := current.FeePerSession
+	if in.FeePerSession != nil {
+		feePerSession = *in.FeePerSession
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE package_templates SET name = ?, service = ?, price = ?, total = ?, active = ?
+		UPDATE package_templates SET name = ?, service = ?, price = ?, total = ?, fee_per_session = ?, active = ?
 		WHERE id = ?
-	`, in.Name, in.Service, in.Price, in.Total, activeVal, packageID); err != nil {
+	`, in.Name, in.Service, in.Price, in.Total, feePerSession, activeVal, packageID); err != nil {
 		return PackageTemplate{}, err
 	}
 	if err := logAudit(tx, actorID, "UPDATE_PACKAGE", packageID, "Mengubah template paket "+in.Name); err != nil {
@@ -669,7 +741,7 @@ func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID stri
 	}
 	return PackageTemplate{
 		ID: packageID, Name: in.Name, Service: in.Service, Price: in.Price,
-		Total: in.Total, Active: active, CreatedAt: current.CreatedAt,
+		Total: in.Total, FeePerSession: feePerSession, Active: active, CreatedAt: current.CreatedAt,
 	}, nil
 }
 
@@ -683,7 +755,7 @@ func (s *SQLiteStore) ListCycles(ctx context.Context, actor User, studentID stri
 
 func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacherID string) ([]Cycle, error) {
 	query := `
-		SELECT c.id, c.student_id, st.name, c.name, c.service, c.price, c.total, c.teacher_percent,
+		SELECT c.id, c.student_id, st.name, c.name, c.service, c.price, c.total, c.teacher_percent, c.fee_per_session,
 		       c.max_makeups, c.min_notice_hours, c.makeup_absence_policy, c.starts_at,
 		       c.paid_at, c.payment_method, c.payment_reference, c.created_at,
 		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NOT NULL) AS used_slots,
@@ -718,7 +790,7 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 	for rows.Next() {
 		var c Cycle
 		if err := rows.Scan(&c.ID, &c.StudentID, &c.StudentName, &c.Name, &c.Service, &c.Price, &c.Total,
-			&c.TeacherPercent, &c.MaxMakeups, &c.MinNoticeHours, &c.MakeupAbsencePolicy,
+			&c.TeacherPercent, &c.FeePerSession, &c.MaxMakeups, &c.MinNoticeHours, &c.MakeupAbsencePolicy,
 			&c.StartsAt, &c.PaidAt, &c.PaymentMethod, &c.PaymentReference, &c.CreatedAt,
 			&c.UsedSlots, &c.PendingMakeups); err != nil {
 			return nil, err
@@ -727,6 +799,8 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 		if teacherID != "" {
 			c.PaymentMethod = ""
 			c.PaymentReference = ""
+			c.TeacherPercent = 0
+			c.FeePerSession = 0
 		}
 		out = append(out, c)
 	}
@@ -740,7 +814,10 @@ type CreateCycleInput struct {
 	Service    string `json:"service"`
 	Price      int    `json:"price"`
 	Total      int    `json:"total"`
-	StartsAt   string `json:"startsAt"`
+	// FeePerSession: honor guru nominal per siswa per sesi (snapshot).
+	// Nil = ambil dari pilihan paket, atau pengaturan sesuai layanan.
+	FeePerSession *int   `json:"feePerSession"`
+	StartsAt      string `json:"startsAt"`
 }
 
 func (s *SQLiteStore) CreateCycle(ctx context.Context, actorID string, in CreateCycleInput) (Cycle, error) {
@@ -762,10 +839,10 @@ func (s *SQLiteStore) CreateCycle(ctx context.Context, actorID string, in Create
 func getSettingsTx(ctx context.Context, tx *sql.Tx) (Settings, error) {
 	var st Settings
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, name, group_percent, private_percent, max_makeups, min_notice_hours,
+		SELECT id, name, group_percent, private_percent, group_fee, private_fee, max_makeups, min_notice_hours,
 		       link_days, duration_minutes, makeup_absence_policy, bank_info, admin_whatsapp, updated_at
 		FROM settings WHERE id = 'main'
-	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.MaxMakeups,
+	`).Scan(&st.ID, &st.Name, &st.GroupPercent, &st.PrivatePercent, &st.GroupFee, &st.PrivateFee, &st.MaxMakeups,
 		&st.MinNoticeHours, &st.LinkDays, &st.DurationMinutes, &st.MakeupAbsencePolicy, &st.BankInfo, &st.AdminWhatsapp, &st.UpdatedAt)
 	return st, err
 }
@@ -790,16 +867,15 @@ func createCycleTx(ctx context.Context, tx *sql.Tx, actorID string, in CreateCyc
 	if st.MaxMakeups == nil || st.MinNoticeHours == nil || st.MakeupAbsencePolicy == nil {
 		return Cycle{}, domain.NewBusinessError("Lengkapi pengaturan kuota pengganti, batas jam kabar, dan kebijakan absen pengganti terlebih dahulu.")
 	}
-	if st.GroupPercent < 0 || st.GroupPercent > 100 || st.PrivatePercent < 0 || st.PrivatePercent > 100 {
-		return Cycle{}, domain.NewBusinessError("Persentase guru pada pengaturan tidak valid.")
-	}
 
+	templateFee := 0
+	hasTemplate := false
 	if in.TemplateID != "" {
 		var tpl PackageTemplate
 		var activeInt int
 		err := tx.QueryRowContext(ctx, `
-			SELECT id, name, service, price, total, active FROM package_templates WHERE id = ?
-		`, in.TemplateID).Scan(&tpl.ID, &tpl.Name, &tpl.Service, &tpl.Price, &tpl.Total, &activeInt)
+			SELECT id, name, service, price, total, fee_per_session, active FROM package_templates WHERE id = ?
+		`, in.TemplateID).Scan(&tpl.ID, &tpl.Name, &tpl.Service, &tpl.Price, &tpl.Total, &tpl.FeePerSession, &activeInt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cycle{}, domain.NewBusinessError("Template paket tidak ditemukan.")
 		}
@@ -821,6 +897,8 @@ func createCycleTx(ctx context.Context, tx *sql.Tx, actorID string, in CreateCyc
 		if in.Total == 0 {
 			in.Total = tpl.Total
 		}
+		templateFee = tpl.FeePerSession
+		hasTemplate = true
 	}
 
 	in.Name = strings.TrimSpace(in.Name)
@@ -843,32 +921,39 @@ func createCycleTx(ctx context.Context, tx *sql.Tx, actorID string, in CreateCyc
 		startsAtUTC = t.Format("2006-01-02T15:04:05Z")
 	}
 
+	// teacher_percent hanya catatan skema lama; honor kini nominal tetap.
 	teacherPercent := st.GroupPercent
 	if in.Service == "PRIVATE" {
 		teacherPercent = st.PrivatePercent
+	}
+	feePerSession := defaultFeePerSession(st, in.Service)
+	if hasTemplate && templateFee > 0 {
+		feePerSession = templateFee
+	}
+	if in.FeePerSession != nil {
+		feePerSession = *in.FeePerSession
+	}
+	if err := validateFeePerSession(feePerSession); err != nil {
+		return Cycle{}, err
 	}
 
 	id := newID()
 	now := nowUTC()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO cycles (
-			id, student_id, name, service, price, total, teacher_percent,
+			id, student_id, name, service, price, total, teacher_percent, fee_per_session,
 			max_makeups, min_notice_hours, makeup_absence_policy, starts_at,
 			payment_method, payment_reference, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
-	`, id, in.StudentID, in.Name, in.Service, in.Price, in.Total, teacherPercent,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+	`, id, in.StudentID, in.Name, in.Service, in.Price, in.Total, teacherPercent, feePerSession,
 		*st.MaxMakeups, *st.MinNoticeHours, *st.MakeupAbsencePolicy, startsAtUTC, now); err != nil {
 		return Cycle{}, fmt.Errorf("insert cycle: %w", err)
 	}
 
 	for i := 0; i < in.Total; i++ {
-		feeAmt, err := domain.AllocateFee(in.Price, in.Total, teacherPercent, i)
-		if err != nil {
-			return Cycle{}, err
-		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO slots (id, cycle_id, number, fee_amount) VALUES (?, ?, ?, ?)
-		`, newID(), id, i+1, feeAmt); err != nil {
+		`, newID(), id, i+1, feePerSession); err != nil {
 			return Cycle{}, fmt.Errorf("insert slot %d: %w", i+1, err)
 		}
 	}
@@ -879,7 +964,7 @@ func createCycleTx(ctx context.Context, tx *sql.Tx, actorID string, in CreateCyc
 
 	return Cycle{
 		ID: id, StudentID: in.StudentID, Name: in.Name, Service: in.Service,
-		Price: in.Price, Total: in.Total, TeacherPercent: teacherPercent,
+		Price: in.Price, Total: in.Total, TeacherPercent: teacherPercent, FeePerSession: feePerSession,
 		MaxMakeups: *st.MaxMakeups, MinNoticeHours: *st.MinNoticeHours,
 		MakeupAbsencePolicy: *st.MakeupAbsencePolicy, StartsAt: startsAtUTC,
 		CreatedAt: now, State: domain.CycleState(in.Total, 0, 0, false),
@@ -897,8 +982,10 @@ type RenewCycleResult struct {
 }
 
 // RenewCycle creates a fresh unpaid cycle copying the old cycle's student,
-// name, service, price, total, teacher percent, and makeup policy, with new
-// slots starting now. Optionally creates its invoice in the same transaction.
+// name, service, price, total, nominal honor per sesi, and makeup policy, with
+// new slots starting now. Paket skema lama (nominal 0) memakai nominal default
+// pengaturan sesuai layanan. Optionally creates its invoice in the same
+// transaction.
 func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, in RenewCycleInput) (RenewCycleResult, error) {
 	tx, err := s.beginTx(ctx)
 	if err != nil {
@@ -909,11 +996,11 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 	var old Cycle
 	err = tx.QueryRowContext(ctx, `
 		SELECT c.student_id, st.name, c.name, c.service, c.price, c.total,
-		       c.teacher_percent, c.max_makeups, c.min_notice_hours, c.makeup_absence_policy
+		       c.teacher_percent, c.fee_per_session, c.max_makeups, c.min_notice_hours, c.makeup_absence_policy
 		FROM cycles c JOIN students st ON st.id = c.student_id
 		WHERE c.id = ?
 	`, cycleID).Scan(&old.StudentID, &old.StudentName, &old.Name, &old.Service,
-		&old.Price, &old.Total, &old.TeacherPercent, &old.MaxMakeups,
+		&old.Price, &old.Total, &old.TeacherPercent, &old.FeePerSession, &old.MaxMakeups,
 		&old.MinNoticeHours, &old.MakeupAbsencePolicy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RenewCycleResult{}, domain.NewBusinessError("Siklus belajar tidak ditemukan.")
@@ -925,27 +1012,36 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 		return RenewCycleResult{}, err
 	}
 
+	feePerSession := old.FeePerSession
+	if feePerSession == 0 {
+		// Paket skema persentase lama: paket baru memakai nominal pengaturan.
+		st, err := getSettingsTx(ctx, tx)
+		if err != nil {
+			return RenewCycleResult{}, err
+		}
+		feePerSession = defaultFeePerSession(st, old.Service)
+	}
+	if err := validateFeePerSession(feePerSession); err != nil {
+		return RenewCycleResult{}, err
+	}
+
 	id := newID()
 	now := nowUTC()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO cycles (
-			id, student_id, name, service, price, total, teacher_percent,
+			id, student_id, name, service, price, total, teacher_percent, fee_per_session,
 			max_makeups, min_notice_hours, makeup_absence_policy, starts_at,
 			payment_method, payment_reference, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
 	`, id, old.StudentID, old.Name, old.Service, old.Price, old.Total,
-		old.TeacherPercent, old.MaxMakeups, old.MinNoticeHours,
+		old.TeacherPercent, feePerSession, old.MaxMakeups, old.MinNoticeHours,
 		old.MakeupAbsencePolicy, now, now); err != nil {
 		return RenewCycleResult{}, fmt.Errorf("insert renewed cycle: %w", err)
 	}
 	for i := 0; i < old.Total; i++ {
-		feeAmt, err := domain.AllocateFee(old.Price, old.Total, old.TeacherPercent, i)
-		if err != nil {
-			return RenewCycleResult{}, err
-		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO slots (id, cycle_id, number, fee_amount) VALUES (?, ?, ?, ?)
-		`, newID(), id, i+1, feeAmt); err != nil {
+		`, newID(), id, i+1, feePerSession); err != nil {
 			return RenewCycleResult{}, fmt.Errorf("insert renewed slot %d: %w", i+1, err)
 		}
 	}
@@ -957,7 +1053,7 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 	res := RenewCycleResult{Cycle: Cycle{
 		ID: id, StudentID: old.StudentID, StudentName: old.StudentName,
 		Name: old.Name, Service: old.Service, Price: old.Price, Total: old.Total,
-		TeacherPercent: old.TeacherPercent, MaxMakeups: old.MaxMakeups,
+		TeacherPercent: old.TeacherPercent, FeePerSession: feePerSession, MaxMakeups: old.MaxMakeups,
 		MinNoticeHours: old.MinNoticeHours, MakeupAbsencePolicy: old.MakeupAbsencePolicy,
 		StartsAt: now, CreatedAt: now, State: domain.CycleState(old.Total, 0, 0, false),
 	}}

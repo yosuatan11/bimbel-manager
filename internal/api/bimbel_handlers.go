@@ -32,6 +32,10 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if currentUser(r).Role != "OWNER" {
 		st.BankInfo = ""
 		st.AdminWhatsapp = ""
+		st.GroupFee = 0
+		st.PrivateFee = 0
+		st.GroupPercent = 0
+		st.PrivatePercent = 0
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -231,6 +235,11 @@ func (h *Handler) listPackages(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if currentUser(r).Role != "OWNER" {
+		for i := range out {
+			out[i].FeePerSession = 0
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

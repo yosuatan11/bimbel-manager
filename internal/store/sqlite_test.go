@@ -37,8 +37,9 @@ func TestFullBimbelWorkflow(t *testing.T) {
 	linkDays := 7
 	dur := 60
 	policy := "REOPEN"
+	groupFee, privateFee := 25000, 70000
 	if _, err := st.UpdateSettings(ctx, owner.ID, UpdateSettingsInput{
-		Name: "Bimbel Agape", GroupPercent: 30, PrivatePercent: 70,
+		Name: "Bimbel Agape", GroupFee: &groupFee, PrivateFee: &privateFee,
 		MaxMakeups: &maxMakeups, MinNoticeHours: &minNotice,
 		LinkDays: &linkDays, DurationMinutes: &dur, MakeupAbsencePolicy: &policy,
 	}); err != nil {
@@ -59,7 +60,7 @@ func TestFullBimbelWorkflow(t *testing.T) {
 		t.Fatalf("CreateStudent: %v", err)
 	}
 
-	// 4. Create cycle (4 meetings, 400000, PRIVATE 70% = 280000 -> 70000/slot), create invoice & mark paid via invoice
+	// 4. Create cycle (4 meetings, honor nominal privat Rp 70.000/siswa/sesi), create invoice & mark paid via invoice
 	cycle, err := st.CreateCycle(ctx, owner.ID, CreateCycleInput{
 		StudentID: student.ID, Name: "Privat Matematika 4x", Service: "PRIVATE", Price: 400000, Total: 4,
 	})
