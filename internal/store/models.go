@@ -45,6 +45,7 @@ type Student struct {
 	GuardianPhone string `json:"guardianPhone"`
 	Address       string `json:"address"`
 	Notes         string `json:"notes"`
+	Curriculum    string `json:"curriculum"`
 	Active        bool   `json:"active"`
 	CreatedAt     string `json:"createdAt"`
 	ActiveCycles  int    `json:"activeCycles,omitempty"`
@@ -56,6 +57,7 @@ type ClassGroup struct {
 	Subject     string `json:"subject"`
 	Service     string `json:"service"`
 	Location    string `json:"location"`
+	Curriculum  string `json:"curriculum"`
 	Active      bool   `json:"active"`
 	MemberCount int    `json:"memberCount"`
 }
@@ -236,8 +238,9 @@ type Invoice struct {
 	Status        string  `json:"status"`
 	PaymentInfo   string  `json:"paymentInfo"`
 	Notes         string  `json:"notes"`
-	PaidAt        *string `json:"paidAt"`
-	CreatedAt     string  `json:"createdAt"`
+	PaidAt          *string `json:"paidAt"`
+	ProofUploadedAt *string `json:"proofUploadedAt,omitempty"`
+	CreatedAt       string  `json:"createdAt"`
 }
 
 func (s *SQLiteStore) beginTx(ctx context.Context) (*sql.Tx, error) {

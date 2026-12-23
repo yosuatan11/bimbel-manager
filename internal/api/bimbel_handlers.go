@@ -348,6 +348,28 @@ func (h *Handler) cancelLesson(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (h *Handler) deleteLesson(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.DeleteLesson(r.Context(), currentUser(r).ID, chi.URLParam(r, "id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) holidayCancelLessons(w http.ResponseWriter, r *http.Request) {
+	var in store.HolidayCancelInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	n, err := h.store.CancelLessonsByDateRange(r.Context(), currentUser(r).ID, in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"cancelled": n})
+}
+
 func (h *Handler) addParticipant(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CycleID  string  `json:"cycleId"`
@@ -405,13 +427,14 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) finalizeAttendance(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Entries []store.AttendanceEntry `json:"entries"`
+		Entries         []store.AttendanceEntry `json:"entries"`
+		ActualTeacherID string                  `json:"actualTeacherId"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
-	if err := h.store.FinalizeAttendance(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), body.Entries); err != nil {
+	if err := h.store.FinalizeAttendance(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), body.Entries, body.ActualTeacherID); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -488,6 +511,19 @@ func (h *Handler) reviewReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) approveAllReports(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		LessonID string `json:"lessonId"`
+	}
+	_ = decodeJSON(r, &body)
+	n, err := h.store.ApproveSubmittedReports(r.Context(), currentUser(r).ID, body.LessonID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"approved": n})
 }
 
 // --- Fees & Payouts ---
@@ -711,4 +747,16 @@ func (h *Handler) cancelInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) getInvoiceProof(w http.ResponseWriter, r *http.Request) {
+	mimeType, data, err := h.store.GetInvoiceProof(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

@@ -334,6 +334,31 @@ CREATE TABLE IF NOT EXISTS teacher_availability (
 	updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_teacher_availability_teacher ON teacher_availability(teacher_id, day_of_week, start_time);
+
+CREATE TABLE IF NOT EXISTS announcements (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL,
+	body TEXT NOT NULL,
+	active INTEGER NOT NULL DEFAULT 1,
+	created_by TEXT NOT NULL REFERENCES users(id),
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exam_scores (
+	id TEXT PRIMARY KEY,
+	student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+	exam_type TEXT NOT NULL CHECK (exam_type IN ('ULANGAN', 'UTS', 'UAS', 'TRY_OUT')),
+	subject TEXT NOT NULL,
+	score INTEGER NOT NULL CHECK (score >= 0 AND score <= 100),
+	exam_date TEXT NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED')),
+	author_id TEXT NOT NULL REFERENCES users(id),
+	reviewed_by TEXT REFERENCES users(id),
+	approved_at TEXT,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exam_scores_student ON exam_scores(student_id, exam_date DESC);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("exec schema: %w", err)
@@ -347,6 +372,11 @@ CREATE INDEX IF NOT EXISTS idx_teacher_availability_teacher ON teacher_availabil
 	_, _ = s.db.Exec(`ALTER TABLE package_templates ADD COLUMN fee_per_session INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN fee_per_session INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE parent_links ADD COLUMN token_raw TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE invoices ADD COLUMN proof_mime TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE invoices ADD COLUMN proof_data BLOB`)
+	_, _ = s.db.Exec(`ALTER TABLE invoices ADD COLUMN proof_uploaded_at TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN curriculum TEXT NOT NULL DEFAULT 'NASIONAL'`)
+	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN curriculum TEXT NOT NULL DEFAULT 'NASIONAL'`)
 	// Permanent parent links: version column (idempotent migration).
 	{
 		rows, err := s.db.Query(`PRAGMA table_info(parent_links)`)

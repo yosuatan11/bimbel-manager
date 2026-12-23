@@ -19,9 +19,10 @@ type FinishReportInput struct {
 }
 
 type FinishLessonInput struct {
-	Entries []AttendanceEntry   `json:"entries"`
-	Reports []FinishReportInput `json:"reports"`
-	Submit  bool                `json:"submit"`
+	Entries         []AttendanceEntry   `json:"entries"`
+	Reports         []FinishReportInput `json:"reports"`
+	Submit          bool                `json:"submit"`
+	ActualTeacherID string              `json:"actualTeacherId"`
 }
 
 type FinishLessonResult struct {
@@ -61,7 +62,7 @@ func (s *SQLiteStore) FinishLesson(ctx context.Context, actorID, lessonID string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := finalizeAttendanceTx(ctx, tx, actorID, lessonID, in.Entries); err != nil {
+	if err := finalizeAttendanceTx(ctx, tx, actorID, lessonID, in.Entries, in.ActualTeacherID); err != nil {
 		return FinishLessonResult{}, err
 	}
 	var reports []Report

@@ -421,6 +421,252 @@ func (s *SQLiteStore) CancelLesson(ctx context.Context, actorID, lessonID, reaso
 	return tx.Commit()
 }
 
+func (s *SQLiteStore) DeleteLesson(ctx context.Context, actorID, lessonID string) error {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+		return err
+	}
+
+	var title, status string
+	err = tx.QueryRowContext(ctx, `SELECT title, status FROM lessons WHERE id = ?`, lessonID).Scan(&title, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NewBusinessError("Jadwal tidak ditemukan.")
+	}
+	if err != nil {
+		return err
+	}
+	if status == "COMPLETED" {
+		return domain.NewBusinessError("Jadwal yang sudah selesai tidak dapat dihapus.")
+	}
+
+	var impacted int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM participations p
+		WHERE p.lesson_id = ?
+		  AND (
+		    p.attendance IS NOT NULL
+		    OR p.origin_slot_id IS NOT NULL
+		    OR p.makeup_id IS NOT NULL
+		    OR EXISTS (SELECT 1 FROM reports r WHERE r.participation_id = p.id)
+		    OR EXISTS (SELECT 1 FROM fees f WHERE f.participation_id = p.id)
+		  )
+	`, lessonID).Scan(&impacted); err != nil {
+		return err
+	}
+	if impacted > 0 {
+		return domain.NewBusinessError("Jadwal yang sudah memiliki absensi, laporan, fee, atau pengganti tidak dapat dihapus.")
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM lessons WHERE id = ?`, lessonID); err != nil {
+		return err
+	}
+	if err := logAudit(tx, actorID, "DELETE_LESSON", lessonID, "Menghapus sesi: "+title); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type HolidayCancelInput struct {
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+	ClassID   string `json:"classId"`
+	Reason    string `json:"reason"`
+}
+
+func (s *SQLiteStore) CancelLessonsByDateRange(ctx context.Context, actorID string, in HolidayCancelInput) (int, error) {
+	in.StartDate = strings.TrimSpace(in.StartDate)
+	in.EndDate = strings.TrimSpace(in.EndDate)
+	if in.StartDate == "" {
+		return 0, domain.NewBusinessError("Tanggal mulai libur wajib diisi.")
+	}
+	if in.EndDate == "" {
+		in.EndDate = in.StartDate
+	}
+	wib := time.FixedZone("WIB", 7*3600)
+	startDay, err := time.ParseInLocation("2006-01-02", in.StartDate, wib)
+	if err != nil {
+		return 0, domain.NewBusinessError("Format tanggal mulai libur tidak valid (YYYY-MM-DD).")
+	}
+	endDay, err := time.ParseInLocation("2006-01-02", in.EndDate, wib)
+	if err != nil {
+		return 0, domain.NewBusinessError("Format tanggal selesai libur tidak valid (YYYY-MM-DD).")
+	}
+	if endDay.Before(startDay) {
+		return 0, domain.NewBusinessError("Tanggal selesai tidak boleh lebih awal dari tanggal mulai.")
+	}
+	fromUTC := startDay.UTC().Format(time.RFC3339Nano)
+	toUTC := endDay.AddDate(0, 0, 1).UTC().Format(time.RFC3339Nano)
+
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" {
+		reason = "Diliburkan"
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+		return 0, err
+	}
+
+	classID := strings.TrimSpace(in.ClassID)
+	var res sql.Result
+	if classID == "" {
+		res, err = tx.ExecContext(ctx, `
+			UPDATE lessons SET status = 'CANCELLED', cancellation_reason = ?, version = version + 1
+			WHERE status = 'SCHEDULED' AND starts_at >= ? AND starts_at < ?
+		`, reason, fromUTC, toUTC)
+	} else {
+		res, err = tx.ExecContext(ctx, `
+			UPDATE lessons SET status = 'CANCELLED', cancellation_reason = ?, version = version + 1
+			WHERE status = 'SCHEDULED' AND starts_at >= ? AND starts_at < ? AND class_id = ?
+		`, reason, fromUTC, toUTC, classID)
+	}
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		note := fmt.Sprintf("Meliburkan %d sesi (%s s.d. %s): %s", n, in.StartDate, in.EndDate, reason)
+		if err := logAudit(tx, actorID, "HOLIDAY_CANCEL", classID, note); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
+type TransferLessonsInput struct {
+	ToTeacherID string `json:"toTeacherId"`
+	Deactivate  bool   `json:"deactivate"`
+}
+
+func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromTeacherID string, in TransferLessonsInput) (int, error) {
+	fromTeacherID = strings.TrimSpace(fromTeacherID)
+	in.ToTeacherID = strings.TrimSpace(in.ToTeacherID)
+	if fromTeacherID == "" || in.ToTeacherID == "" {
+		return 0, domain.NewBusinessError("Guru asal dan guru tujuan wajib dipilih.")
+	}
+	if fromTeacherID == in.ToTeacherID {
+		return 0, domain.NewBusinessError("Guru tujuan harus berbeda dengan guru asal.")
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+		return 0, err
+	}
+	if err := validateTeacherTx(ctx, tx, in.ToTeacherID); err != nil {
+		return 0, err
+	}
+
+	type slotSpan struct {
+		title string
+		start time.Time
+		end   time.Time
+	}
+	fromRows, err := tx.QueryContext(ctx, `
+		SELECT title, starts_at, ends_at FROM lessons
+		WHERE teacher_id = ? AND status = 'SCHEDULED'
+	`, fromTeacherID)
+	if err != nil {
+		return 0, err
+	}
+	var toMove []slotSpan
+	for fromRows.Next() {
+		var title, sStr, eStr string
+		if err := fromRows.Scan(&title, &sStr, &eStr); err != nil {
+			_ = fromRows.Close()
+			return 0, err
+		}
+		st, err1 := parseTimeRFC3339(sStr)
+		et, err2 := parseTimeRFC3339(eStr)
+		if err1 == nil && err2 == nil {
+			toMove = append(toMove, slotSpan{title: title, start: st, end: et})
+		}
+	}
+	_ = fromRows.Close()
+	if err := fromRows.Err(); err != nil {
+		return 0, err
+	}
+
+	targetRows, err := tx.QueryContext(ctx, `
+		SELECT starts_at, ends_at FROM lessons
+		WHERE teacher_id = ? AND status != 'CANCELLED'
+	`, in.ToTeacherID)
+	if err != nil {
+		return 0, err
+	}
+	var targetBusy []slotSpan
+	for targetRows.Next() {
+		var sStr, eStr string
+		if err := targetRows.Scan(&sStr, &eStr); err != nil {
+			_ = targetRows.Close()
+			return 0, err
+		}
+		st, err1 := parseTimeRFC3339(sStr)
+		et, err2 := parseTimeRFC3339(eStr)
+		if err1 == nil && err2 == nil {
+			targetBusy = append(targetBusy, slotSpan{start: st, end: et})
+		}
+	}
+	_ = targetRows.Close()
+	if err := targetRows.Err(); err != nil {
+		return 0, err
+	}
+
+	for _, mv := range toMove {
+		for _, bz := range targetBusy {
+			if domain.Overlaps(mv.start, mv.end, bz.start, bz.end) {
+				return 0, domain.NewBusinessError(fmt.Sprintf("Jadwal guru tujuan bentrok dengan sesi %q.", mv.title))
+			}
+		}
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE lessons SET teacher_id = ?, version = version + 1
+		WHERE teacher_id = ? AND status = 'SCHEDULED'
+	`, in.ToTeacherID, fromTeacherID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+
+	if in.Deactivate {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE users SET active = 0, updated_at = ? WHERE id = ? AND role = 'TEACHER'
+		`, nowUTC(), fromTeacherID); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, fromTeacherID); err != nil {
+			return 0, err
+		}
+	}
+
+	if err := logAudit(tx, actorID, "TRANSFER_TEACHER_LESSONS", fromTeacherID,
+		fmt.Sprintf("Memindahkan %d sesi terjadwal ke guru %s", n, in.ToTeacherID)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 type UpdateLessonInput struct {
 	Title           string `json:"title"`
 	TeacherID       string `json:"teacherId"`
@@ -537,14 +783,18 @@ func (s *SQLiteStore) AddParticipant(ctx context.Context, actorID, lessonID, cyc
 	if status != "SCHEDULED" {
 		return domain.NewBusinessError("Peserta hanya bisa ditambah pada sesi SCHEDULED.")
 	}
-	var cycleExists int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM cycles WHERE id = ?`, cycleID).Scan(&cycleExists); err != nil {
-		return err
-	}
-	if cycleExists == 0 {
+	var cycleService string
+	err = tx.QueryRowContext(ctx, `SELECT service FROM cycles WHERE id = ?`, cycleID).Scan(&cycleService)
+	if errors.Is(err, sql.ErrNoRows) {
 		return domain.NewBusinessError("Siklus siswa tidak ditemukan.")
 	}
+	if err != nil {
+		return err
+	}
 	if makeupID != nil && *makeupID != "" {
+		if cycleService != "PRIVATE" {
+			return domain.NewBusinessError("Sesi pengganti hanya berlaku untuk paket privat.")
+		}
 		var mStatus, makeupCycleID string
 		err := tx.QueryRowContext(ctx, `
 			SELECT m.status, sl.cycle_id FROM makeups m
@@ -720,25 +970,36 @@ type AttendanceEntry struct {
 	AbsenceReason   string  `json:"absenceReason"`
 }
 
-func (s *SQLiteStore) FinalizeAttendance(ctx context.Context, actorID, lessonID string, entries []AttendanceEntry) error {
+func (s *SQLiteStore) FinalizeAttendance(ctx context.Context, actorID, lessonID string, entries []AttendanceEntry, actualTeacherID ...string) error {
 	tx, err := s.beginTx(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := finalizeAttendanceTx(ctx, tx, actorID, lessonID, entries); err != nil {
+	actual := ""
+	if len(actualTeacherID) > 0 {
+		actual = actualTeacherID[0]
+	}
+	if err := finalizeAttendanceTx(ctx, tx, actorID, lessonID, entries, actual); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID string, entries []AttendanceEntry) error {
+func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID string, entries []AttendanceEntry, actualTeacherID string) error {
 	if len(entries) == 0 {
 		return domain.NewBusinessError("Semua peserta harus diisi kehadirannya.")
 	}
 	teacherID, lessonStatus, startsAtStr, err := requireLessonActorTx(ctx, tx, actorID, lessonID)
 	if err != nil {
 		return err
+	}
+	feeTeacherID := teacherID
+	if actual := strings.TrimSpace(actualTeacherID); actual != "" && actual != teacherID {
+		if err := validateTeacherTx(ctx, tx, actual); err != nil {
+			return err
+		}
+		feeTeacherID = actual
 	}
 	if lessonStatus != "SCHEDULED" {
 		return domain.NewBusinessError("Kehadiran sesi ini sudah difinalisasi atau dibatalkan.")
@@ -804,13 +1065,14 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 			return err
 		}
 
+		var cycleService string
 		var paidAt sql.NullString
 		var maxMakeups, minNoticeHours int
 		var makeupPolicy string
 		if err := tx.QueryRowContext(ctx, `
-			SELECT paid_at, max_makeups, min_notice_hours, makeup_absence_policy
+			SELECT service, paid_at, max_makeups, min_notice_hours, makeup_absence_policy
 			FROM cycles WHERE id = ?
-		`, cycleID).Scan(&paidAt, &maxMakeups, &minNoticeHours, &makeupPolicy); err != nil {
+		`, cycleID).Scan(&cycleService, &paidAt, &maxMakeups, &minNoticeHours, &makeupPolicy); err != nil {
 			return err
 		}
 		if !paidAt.Valid {
@@ -855,11 +1117,13 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 				if _, err := tx.ExecContext(ctx, `UPDATE makeups SET status = 'COMPLETED' WHERE id = ?`, makeupID.String); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO fees (id, slot_id, participation_id, teacher_id, amount, earned_at)
-					VALUES (?, ?, ?, ?, ?, ?)
-				`, newID(), slotID, entry.ParticipationID, teacherID, feeAmt, now); err != nil {
-					return fmt.Errorf("insert makeup fee: %w", err)
+				if feeAmt > 0 {
+					if _, err := tx.ExecContext(ctx, `
+						INSERT INTO fees (id, slot_id, participation_id, teacher_id, amount, earned_at)
+						VALUES (?, ?, ?, ?, ?, ?)
+					`, newID(), slotID, entry.ParticipationID, feeTeacherID, feeAmt, now); err != nil {
+						return fmt.Errorf("insert makeup fee: %w", err)
+					}
 				}
 			} else if makeupPolicy == "FORFEIT" {
 				if _, err := tx.ExecContext(ctx, `UPDATE makeups SET status = 'FORFEITED' WHERE id = ?`, makeupID.String); err != nil {
@@ -900,13 +1164,15 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 			}
 
 			if entry.Attendance == "PRESENT" {
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO fees (id, slot_id, participation_id, teacher_id, amount, earned_at)
-					VALUES (?, ?, ?, ?, ?, ?)
-				`, newID(), slotID, entry.ParticipationID, teacherID, feeAmt, now); err != nil {
-					return fmt.Errorf("insert regular fee: %w", err)
+				if feeAmt > 0 {
+					if _, err := tx.ExecContext(ctx, `
+						INSERT INTO fees (id, slot_id, participation_id, teacher_id, amount, earned_at)
+						VALUES (?, ?, ?, ?, ?, ?)
+					`, newID(), slotID, entry.ParticipationID, feeTeacherID, feeAmt, now); err != nil {
+						return fmt.Errorf("insert regular fee: %w", err)
+					}
 				}
-			} else {
+			} else if cycleService == "PRIVATE" {
 				var grantedCount int
 				if err := tx.QueryRowContext(ctx, `
 					SELECT COUNT(*) FROM makeups m
@@ -927,11 +1193,15 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 	}
 
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE lessons SET status = 'COMPLETED', version = version + 1 WHERE id = ?
-	`, lessonID); err != nil {
+		UPDATE lessons SET status = 'COMPLETED', teacher_id = ?, version = version + 1 WHERE id = ?
+	`, feeTeacherID, lessonID); err != nil {
 		return err
 	}
-	if err := logAudit(tx, actorID, "FINALIZE_ATTENDANCE", lessonID, fmt.Sprintf("Finalisasi kehadiran (%d peserta)", len(entries))); err != nil {
+	auditNote := fmt.Sprintf("Finalisasi kehadiran (%d peserta)", len(entries))
+	if feeTeacherID != teacherID {
+		auditNote += " (guru pengganti)"
+	}
+	if err := logAudit(tx, actorID, "FINALIZE_ATTENDANCE", lessonID, auditNote); err != nil {
 		return err
 	}
 	return nil

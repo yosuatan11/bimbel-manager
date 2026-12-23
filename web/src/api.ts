@@ -42,6 +42,7 @@ export interface Student {
   guardianPhone: string
   address: string
   notes: string
+  curriculum?: 'NASIONAL' | 'INTERNASIONAL'
   active: boolean
   activeCycles?: number
 }
@@ -75,6 +76,7 @@ export interface ClassGroup {
   subject: string
   service: 'GROUP' | 'PRIVATE'
   location: string
+  curriculum?: 'NASIONAL' | 'INTERNASIONAL'
   active: boolean
   memberCount: number
 }
@@ -203,6 +205,33 @@ export interface Invoice {
   paymentInfo: string
   notes: string
   paidAt: string | null
+  proofUploadedAt?: string | null
+  createdAt: string
+}
+
+export interface Announcement {
+  id: string
+  title: string
+  body: string
+  active: boolean
+  createdBy: string
+  authorName?: string
+  createdAt: string
+}
+
+export interface ExamScore {
+  id: string
+  studentId: string
+  studentName?: string
+  examType: 'ULANGAN' | 'UTS' | 'UAS' | 'TRY_OUT'
+  subject: string
+  score: number
+  examDate: string
+  note: string
+  status: 'PENDING' | 'APPROVED'
+  authorId: string
+  authorName?: string
+  approvedAt?: string | null
   createdAt: string
 }
 
@@ -244,6 +273,11 @@ export const api = {
     req<User>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
   updateTeacher: (id: string, body: { name: string; phone: string; subjects: string; active: boolean }) =>
     req<{ status: string }>(`/api/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  transferTeacherLessons: (fromTeacherId: string, body: { toTeacherId: string; deactivate: boolean }) =>
+    req<{ transferred: number }>(`/api/users/${fromTeacherId}/transfer-lessons`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   students: () => req<Student[]>('/api/students'),
   studentDetail: (id: string) =>
     req<{ student: Student; cycles: Cycle[]; makeups: unknown[]; parentLinks: ParentLink[] }>(`/api/students/${id}`),
@@ -315,6 +349,9 @@ export const api = {
     }),
   cancelLesson: (id: string, reason: string) =>
     req(`/api/lessons/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  deleteLesson: (id: string) => req(`/api/lessons/${id}`, { method: 'DELETE' }),
+  holidayCancel: (body: { startDate: string; endDate: string; classId?: string; reason: string }) =>
+    req<{ cancelled: number }>('/api/lessons/holiday', { method: 'POST', body: JSON.stringify(body) }),
   duplicateLesson: (id: string, startsAt: string) =>
     req<{ lesson: Lesson; warnings?: string[] }>(`/api/lessons/${id}/duplicate`, {
       method: 'POST',
@@ -343,6 +380,7 @@ export const api = {
         nextSteps: string
       }>
       submit: boolean
+      actualTeacherId?: string
     },
   ) => req(`/api/lessons/${id}/finish`, { method: 'POST', body: JSON.stringify(body) }),
   reports: () => req<Report[]>('/api/reports'),
@@ -353,6 +391,8 @@ export const api = {
   submitReport: (id: string) => req(`/api/reports/${id}/submit`, { method: 'POST' }),
   reviewReport: (id: string, decision: 'APPROVED' | 'REVISION', note: string) =>
     req(`/api/reports/${id}/review`, { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  approveAllReports: (lessonId = '') =>
+    req<{ approved: number }>('/api/reports/approve-all', { method: 'POST', body: JSON.stringify({ lessonId }) }),
   fees: () => req<Fee[]>('/api/fees'),
   payouts: () => req<Payout[]>('/api/payouts'),
   createPayout: (teacherId: string, reference: string, feeIds?: string[]) =>
@@ -372,4 +412,20 @@ export const api = {
   markInvoicePaid: (id: string, method: string, reference: string) =>
     req(`/api/invoices/${id}/pay`, { method: 'POST', body: JSON.stringify({ method, reference }) }),
   cancelInvoice: (id: string) => req(`/api/invoices/${id}/cancel`, { method: 'POST' }),
+  announcements: () => req<Announcement[]>('/api/announcements'),
+  createAnnouncement: (body: { title: string; body: string }) =>
+    req<Announcement>('/api/announcements', { method: 'POST', body: JSON.stringify(body) }),
+  deleteAnnouncement: (id: string) => req(`/api/announcements/${id}`, { method: 'DELETE' }),
+  examScores: (studentId = '') =>
+    req<ExamScore[]>(`/api/exam-scores${studentId ? `?studentId=${studentId}` : ''}`),
+  createExamScore: (body: {
+    studentId: string
+    examType: 'ULANGAN' | 'UTS' | 'UAS' | 'TRY_OUT'
+    subject: string
+    score: number
+    examDate: string
+    note: string
+  }) => req<ExamScore>('/api/exam-scores', { method: 'POST', body: JSON.stringify(body) }),
+  approveExamScore: (id: string) => req(`/api/exam-scores/${id}/approve`, { method: 'POST' }),
+  deleteExamScore: (id: string) => req(`/api/exam-scores/${id}`, { method: 'DELETE' }),
 }

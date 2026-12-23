@@ -267,6 +267,48 @@ func (s *SQLiteStore) ReviewReport(ctx context.Context, actorID, reportID, decis
 	return tx.Commit()
 }
 
+func (s *SQLiteStore) ApproveSubmittedReports(ctx context.Context, actorID, lessonID string) (int, error) {
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+		return 0, err
+	}
+	now := nowUTC()
+	lessonID = strings.TrimSpace(lessonID)
+	var res sql.Result
+	if lessonID == "" {
+		res, err = tx.ExecContext(ctx, `
+			UPDATE reports
+			SET status = 'APPROVED', review_note = 'Disetujui massal', reviewed_by = ?, approved_at = ?, updated_at = ?
+			WHERE status = 'SUBMITTED'
+		`, actorID, now, now)
+	} else {
+		res, err = tx.ExecContext(ctx, `
+			UPDATE reports
+			SET status = 'APPROVED', review_note = 'Disetujui massal', reviewed_by = ?, approved_at = ?, updated_at = ?
+			WHERE status = 'SUBMITTED'
+			  AND participation_id IN (SELECT id FROM participations WHERE lesson_id = ?)
+		`, actorID, now, now, lessonID)
+	}
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		if err := logAudit(tx, actorID, "APPROVE_REPORTS_BULK", lessonID, fmt.Sprintf("Menyetujui %d laporan sekaligus", n)); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 func (s *SQLiteStore) CopyClassTopic(ctx context.Context, actorID, lessonID, topic string) (int, error) {
 	topic = strings.TrimSpace(topic)
 	if lessonID == "" || topic == "" {
@@ -736,14 +778,16 @@ func formatIntDots(n int) string {
 }
 
 type ParentPortalData struct {
-	BimbelName      string    `json:"bimbelName"`
-	AdminWhatsapp   string    `json:"adminWhatsapp,omitempty"`
-	Student         Student   `json:"student"`
-	Cycles          []Cycle   `json:"cycles"`
-	UpcomingLessons []Lesson  `json:"upcomingLessons"`
-	Invoices        []Invoice `json:"invoices"`
-	Reports         []Report  `json:"reports"`
-	ExpiresAt       string    `json:"expiresAt"`
+	BimbelName      string         `json:"bimbelName"`
+	AdminWhatsapp   string         `json:"adminWhatsapp,omitempty"`
+	Student         Student        `json:"student"`
+	Cycles          []Cycle        `json:"cycles"`
+	UpcomingLessons []Lesson       `json:"upcomingLessons"`
+	Invoices        []Invoice      `json:"invoices"`
+	Reports         []Report       `json:"reports"`
+	Announcements   []Announcement `json:"announcements"`
+	ExamScores      []ExamScore    `json:"examScores"`
+	ExpiresAt       string         `json:"expiresAt"`
 }
 
 func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken string) (ParentPortalData, error) {
@@ -829,7 +873,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 
 	iRows, err := s.db.QueryContext(ctx, `
 		SELECT inv.id, inv.invoice_no, inv.cycle_id, c.name, inv.student_id,
-		       inv.amount, inv.due_date, inv.status, inv.payment_info, inv.notes, inv.paid_at, inv.created_at
+		       inv.amount, inv.due_date, inv.status, inv.payment_info, inv.notes, inv.paid_at, inv.proof_uploaded_at, inv.created_at
 		FROM invoices inv
 		JOIN cycles c ON c.id = inv.cycle_id
 		WHERE inv.student_id = ? AND inv.status != 'CANCELLED'
@@ -843,7 +887,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 	for iRows.Next() {
 		var inv Invoice
 		if err := iRows.Scan(&inv.ID, &inv.InvoiceNo, &inv.CycleID, &inv.CycleName, &inv.StudentID,
-			&inv.Amount, &inv.DueDate, &inv.Status, &inv.PaymentInfo, &inv.Notes, &inv.PaidAt, &inv.CreatedAt); err != nil {
+			&inv.Amount, &inv.DueDate, &inv.Status, &inv.PaymentInfo, &inv.Notes, &inv.PaidAt, &inv.ProofUploadedAt, &inv.CreatedAt); err != nil {
 			return ParentPortalData{}, err
 		}
 		invoices = append(invoices, inv)
@@ -896,6 +940,14 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		reports[i].AuthorID = ""
 		reports[i].ParticipationID = ""
 	}
+	announcements, err := s.ListAnnouncements(ctx, true)
+	if err != nil {
+		return ParentPortalData{}, err
+	}
+	examScores, err := s.ListApprovedExamScores(ctx, studentID)
+	if err != nil {
+		return ParentPortalData{}, err
+	}
 	return ParentPortalData{
 		BimbelName:      st.Name,
 		AdminWhatsapp:   st.AdminWhatsapp,
@@ -904,6 +956,8 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		UpcomingLessons: upcomingLessons,
 		Invoices:        invoices,
 		Reports:         reports,
+		Announcements:   announcements,
+		ExamScores:      examScores,
 		ExpiresAt:       expiresAtStr,
 	}, nil
 }

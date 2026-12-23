@@ -109,3 +109,17 @@ func (h *Handler) updateTeacher(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
+
+func (h *Handler) transferTeacherLessons(w http.ResponseWriter, r *http.Request) {
+	var in store.TransferLessonsInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	n, err := h.store.TransferTeacherLessons(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"transferred": n})
+}

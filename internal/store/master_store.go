@@ -130,7 +130,7 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Student, error) {
 	query := `
 		SELECT st.id, st.name, st.level, st.school, st.guardian_name, st.guardian_phone,
-		       st.address, st.notes, st.active, st.created_at,
+		       st.address, st.notes, st.curriculum, st.active, st.created_at,
 		       (SELECT COUNT(*) FROM cycles c WHERE c.student_id = st.id) AS active_cycles
 		FROM students st
 	`
@@ -158,7 +158,7 @@ func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Stu
 		var st Student
 		var activeInt int
 		if err := rows.Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
-			&st.Address, &st.Notes, &activeInt, &st.CreatedAt, &st.ActiveCycles); err != nil {
+			&st.Address, &st.Notes, &st.Curriculum, &activeInt, &st.CreatedAt, &st.ActiveCycles); err != nil {
 			return nil, err
 		}
 		st.Active = activeInt == 1
@@ -180,7 +180,15 @@ type StudentInput struct {
 	GuardianPhone string `json:"guardianPhone"`
 	Address       string `json:"address"`
 	Notes         string `json:"notes"`
+	Curriculum    string `json:"curriculum"`
 	Active        *bool  `json:"active"`
+}
+
+func normalizeCurriculum(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "INTERNASIONAL") {
+		return "INTERNASIONAL"
+	}
+	return "NASIONAL"
 }
 
 func (s *SQLiteStore) CreateStudent(ctx context.Context, actorID string, in StudentInput) (Student, error) {
@@ -210,11 +218,12 @@ func createStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in Student
 
 	id := newID()
 	now := nowUTC()
+	cur := normalizeCurriculum(in.Curriculum)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO students (id, name, level, school, guardian_name, guardian_phone, address, notes, active, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+		INSERT INTO students (id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, active, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
 	`, id, in.Name, in.Level, strings.TrimSpace(in.School), in.GuardianName, in.GuardianPhone,
-		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), now); err != nil {
+		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), cur, now); err != nil {
 		return Student{}, err
 	}
 	if err := logAudit(tx, actorID, "CREATE_STUDENT", id, "Menambah siswa "+in.Name); err != nil {
@@ -224,7 +233,7 @@ func createStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in Student
 		ID: id, Name: in.Name, Level: in.Level, School: strings.TrimSpace(in.School),
 		GuardianName: in.GuardianName, GuardianPhone: in.GuardianPhone,
 		Address: strings.TrimSpace(in.Address), Notes: strings.TrimSpace(in.Notes),
-		Active: true, CreatedAt: now,
+		Curriculum: cur, Active: true, CreatedAt: now,
 	}, nil
 }
 
@@ -247,12 +256,13 @@ func (s *SQLiteStore) UpdateStudent(ctx context.Context, actorID, id string, in 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	cur := normalizeCurriculum(in.Curriculum)
 	res, err := tx.ExecContext(ctx, `
 		UPDATE students
-		SET name = ?, level = ?, school = ?, guardian_name = ?, guardian_phone = ?, address = ?, notes = ?, active = ?
+		SET name = ?, level = ?, school = ?, guardian_name = ?, guardian_phone = ?, address = ?, notes = ?, curriculum = ?, active = ?
 		WHERE id = ?
 	`, in.Name, in.Level, strings.TrimSpace(in.School), in.GuardianName, in.GuardianPhone,
-		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), activeInt, id)
+		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), cur, activeInt, id)
 	if err != nil {
 		return err
 	}
@@ -305,10 +315,10 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 	var st Student
 	var activeInt int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, level, school, guardian_name, guardian_phone, address, notes, active, created_at
+		SELECT id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, active, created_at
 		FROM students WHERE id = ?
 	`, studentID).Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
-		&st.Address, &st.Notes, &activeInt, &st.CreatedAt)
+		&st.Address, &st.Notes, &st.Curriculum, &activeInt, &st.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StudentDetail{}, domain.NewBusinessError("Siswa tidak ditemukan.")
 	}
@@ -372,7 +382,7 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 
 func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.active,
+		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.curriculum, cg.active,
 		       (SELECT COUNT(*) FROM memberships m WHERE m.class_id = cg.id AND m.active = 1) AS member_count
 		FROM class_groups cg
 		ORDER BY cg.active DESC, cg.name ASC
@@ -385,7 +395,7 @@ func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 	for rows.Next() {
 		var c ClassGroup
 		var activeInt int
-		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &activeInt, &c.MemberCount); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &c.Curriculum, &activeInt, &c.MemberCount); err != nil {
 			return nil, err
 		}
 		c.Active = activeInt == 1
@@ -395,11 +405,12 @@ func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 }
 
 type ClassInput struct {
-	Name     string `json:"name"`
-	Subject  string `json:"subject"`
-	Service  string `json:"service"`
-	Location string `json:"location"`
-	Active   *bool  `json:"active"`
+	Name       string `json:"name"`
+	Subject    string `json:"subject"`
+	Service    string `json:"service"`
+	Location   string `json:"location"`
+	Curriculum string `json:"curriculum"`
+	Active     *bool  `json:"active"`
 }
 
 func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassInput) (ClassGroup, error) {
@@ -419,10 +430,11 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	defer func() { _ = tx.Rollback() }()
 
 	id := newID()
+	cur := normalizeCurriculum(in.Curriculum)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO class_groups (id, name, subject, service, location, active)
-		VALUES (?, ?, ?, ?, ?, 1)
-	`, id, in.Name, in.Subject, in.Service, in.Location); err != nil {
+		INSERT INTO class_groups (id, name, subject, service, location, curriculum, active)
+		VALUES (?, ?, ?, ?, ?, ?, 1)
+	`, id, in.Name, in.Subject, in.Service, in.Location, cur); err != nil {
 		return ClassGroup{}, err
 	}
 	if err := logAudit(tx, actorID, "CREATE_CLASS", id, "Menambah kelas "+in.Name); err != nil {
@@ -431,7 +443,7 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	if err := tx.Commit(); err != nil {
 		return ClassGroup{}, err
 	}
-	return ClassGroup{ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location, Active: true}, nil
+	return ClassGroup{ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location, Curriculum: cur, Active: true}, nil
 }
 
 func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID string) ([]Membership, error) {

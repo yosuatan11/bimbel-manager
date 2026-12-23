@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -118,6 +119,26 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
         <p class="muted">{{.Data.Student.Level}}{{if .Data.Student.School}} • {{.Data.Student.School}}{{end}} • Wali: {{.Data.Student.GuardianName}}</p>
       </div>
 
+      {{if .Uploaded}}
+        <div class="card" style="background:#eaf3ee;border-color:#9fcbb3;color:#1f5136;font-size:13.5px;font-weight:600;">
+          Bukti transfer berhasil dikirim. Menunggu verifikasi admin.
+        </div>
+      {{end}}
+
+      {{if .Data.Announcements}}
+        <div class="card" style="background:#f4f8f5;border-color:#d5e5dc;">
+          <h2>Pengumuman Bimbel</h2>
+          {{range .Data.Announcements}}
+            <div class="row">
+              <div>
+                <div style="font-weight:600;font-size:14px">{{.Title}}</div>
+                <div class="field" style="margin-top:4px;white-space:pre-line">{{.Body}}</div>
+              </div>
+            </div>
+          {{end}}
+        </div>
+      {{end}}
+
       <div class="card">
         <h2>Jadwal Mendatang</h2>
         {{if .Data.UpcomingLessons}}
@@ -153,6 +174,19 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
                   </div>
                 {{end}}
                 {{if .Notes}}<div class="muted" style="margin-top:4px">Catatan: {{.Notes}}</div>{{end}}
+                {{if eq .Status "UNPAID"}}
+                  {{if .ProofUploadedAt}}
+                    <div style="margin-top:8px;font-size:12px;font-weight:600;color:#316e4d;">
+                      Bukti transfer terkirim ({{fmtDate (deref .ProofUploadedAt)}}) — menunggu verifikasi admin.
+                    </div>
+                  {{end}}
+                  <form method="post" action="/p/{{$.Token}}/invoices/{{.ID}}/proof" enctype="multipart/form-data" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                    <input type="file" name="proof" accept="image/jpeg,image/png,image/webp" required style="font-size:12px;" />
+                    <button type="submit" style="background:#316e4d;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;">
+                      Kirim Bukti Transfer
+                    </button>
+                  </form>
+                {{end}}
                 {{if and (eq .Status "UNPAID") $.Data.AdminWhatsapp}}
                   <a class="wa-btn" target="_blank" rel="noreferrer" href="{{waConfirmURL $.Data.AdminWhatsapp .InvoiceNo $.Data.Student.Name .Amount}}">Konfirmasi via WhatsApp</a>
                 {{end}}
@@ -186,6 +220,21 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
         {{end}}
       </div>
 
+      {{if .Data.ExamScores}}
+        <div class="card">
+          <h2>Riwayat Nilai / Hasil Ujian</h2>
+          {{range .Data.ExamScores}}
+            <div class="row">
+              <div>
+                <div style="font-weight:600;font-size:14px">{{.Subject}} ({{.ExamType}})</div>
+                <div class="muted">{{fmtShortDate .ExamDate}}{{if .Note}} • {{.Note}}{{end}}</div>
+              </div>
+              <span class="badge tabular">{{.Score}}</span>
+            </div>
+          {{end}}
+        </div>
+      {{end}}
+
       <h2 style="padding: 0 4px;">Laporan Perkembangan Disetujui</h2>
       {{if .Data.Reports}}
         {{range .Data.Reports}}
@@ -213,8 +262,10 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
 </html>`))
 
 type parentPortalView struct {
-	Data  store.ParentPortalData
-	Error string
+	Token    string
+	Uploaded bool
+	Data     store.ParentPortalData
+	Error    string
 }
 
 func (h *Handler) renderParentPortal(w http.ResponseWriter, r *http.Request) {
@@ -234,5 +285,45 @@ func (h *Handler) renderParentPortal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	_ = parentPortalTmpl.Execute(w, parentPortalView{Data: data})
+	_ = parentPortalTmpl.Execute(w, parentPortalView{
+		Token:    token,
+		Uploaded: r.URL.Query().Get("uploaded") == "1",
+		Data:     data,
+	})
+}
+
+func (h *Handler) uploadParentInvoiceProof(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	invoiceID := chi.URLParam(r, "invoiceId")
+	data, err := h.store.GetParentPortalByToken(r.Context(), token)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2500<<10)
+	if err := r.ParseMultipartForm(2500 << 10); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ukuran file maksimal 2 MB"})
+		return
+	}
+	file, _, err := r.FormFile("proof")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file bukti transfer wajib dipilih"})
+		return
+	}
+	defer file.Close()
+	buf, err := io.ReadAll(io.LimitReader(file, (2<<20)+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "gagal membaca file"})
+		return
+	}
+	mimeType := http.DetectContentType(buf)
+	if err := h.store.SaveInvoiceProof(r.Context(), data.Student.ID, invoiceID, mimeType, buf); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	http.Redirect(w, r, "/p/"+url.PathEscape(token)+"?uploaded=1", http.StatusSeeOther)
 }

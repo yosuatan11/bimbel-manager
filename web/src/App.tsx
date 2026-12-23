@@ -22,10 +22,12 @@ import {
 import {
   api,
   AuditEvent,
+  Announcement,
   AvailabilitySlot,
   ClassGroup,
   Cycle,
   DashboardSummary,
+  ExamScore,
   Fee,
   Invoice,
   Lesson,
@@ -43,7 +45,7 @@ import { DashboardHome } from './components/DashboardHome'
 import { DateTimePicker } from './components/DateTimePicker'
 
 type Tab = 'dashboard' | 'lessons' | 'students' | 'finance' | 'settings'
-type SubTab = 'lessons' | 'reports' | 'availability' | 'students' | 'packages' | 'links' | 'invoices' | 'fees' | 'settings' | 'teachers' | 'audit'
+type SubTab = 'lessons' | 'reports' | 'scores' | 'availability' | 'students' | 'packages' | 'links' | 'invoices' | 'fees' | 'settings' | 'teachers' | 'audit'
 
 const VALID_TABS: Tab[] = ['dashboard', 'lessons', 'students', 'finance', 'settings']
 
@@ -163,8 +165,13 @@ export default function App() {
   const [payouts, setPayouts] = useState<Payout[]>([])
   const [parentLinks, setParentLinks] = useState<ParentLink[]>([])
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([])
+  const [announcements, setAnnouncements] = useState<Announcement[]>([])
+  const [examScores, setExamScores] = useState<ExamScore[]>([])
+  const [announceWaStudentId, setAnnounceWaStudentId] = useState('')
   const [editingStudent, setEditingStudent] = useState<Student | null>(null)
   const [editingTeacher, setEditingTeacher] = useState<User | null>(null)
+  const [holidayOpen, setHolidayOpen] = useState(false)
+  const [transferTeacher, setTransferTeacher] = useState<User | null>(null)
 
   const [selectedLesson, setSelectedLesson] = useState<{
     lesson: Lesson
@@ -173,6 +180,7 @@ export default function App() {
   } | null>(null)
   const [reportTarget, setReportTarget] = useState<{ participationId: string; studentName: string; report?: Report } | null>(null)
   const [finishTopic, setFinishTopic] = useState('')
+  const [finishTeacherId, setFinishTeacherId] = useState('')
   const [finishSubmit, setFinishSubmit] = useState(true)
   const [finishing, setFinishing] = useState(false)
   const [finishErr, setFinishErr] = useState('')
@@ -187,6 +195,7 @@ export default function App() {
   const [lessonFilter, setLessonFilter] = useState<'ALL' | 'SCHEDULED' | 'COMPLETED'>('ALL')
   const [lessonQuery, setLessonQuery] = useState('')
   const [lessonTeacherFilter, setLessonTeacherFilter] = useState('')
+  const [lessonSort, setLessonSort] = useState<'DATE_ASC' | 'DATE_DESC' | 'TITLE_ASC' | 'TEACHER_ASC'>('DATE_ASC')
   const [studentQuery, setStudentQuery] = useState('')
   const [invoiceFormErr, setInvoiceFormErr] = useState('')
   const [lessonFormErr, setLessonFormErr] = useState('')
@@ -266,6 +275,7 @@ export default function App() {
   type RefreshKey =
     | 'summary' | 'settings' | 'students' | 'cycles' | 'teachers' | 'classes' | 'packages'
     | 'lessons' | 'availability' | 'reports' | 'fees' | 'payouts' | 'invoices' | 'parentLinks' | 'audit'
+    | 'announcements' | 'examScores'
   // Refresh parsial: hanya kelompok data terkait aksi yang dimuat ulang.
   // refreshAll (semua) tetap dipakai untuk aksi kompleks: wizard, finish sesi, tandai lunas.
   const runRefresh = useCallback(async (only: RefreshKey[] | null) => {
@@ -291,6 +301,8 @@ export default function App() {
         { key: 'reports', label: 'laporan', run: () => api.reports(), apply: (v) => setReports((v as Report[]) || []) },
         { key: 'fees', label: 'honor', run: () => api.fees(), apply: (v) => setFees((v as Fee[]) || []) },
         { key: 'payouts', label: 'pembayaran honor', run: () => api.payouts(), apply: (v) => setPayouts((v as Payout[]) || []) },
+        { key: 'announcements', label: 'pengumuman', run: () => api.announcements(), apply: (v) => setAnnouncements((v as Announcement[]) || []) },
+        { key: 'examScores', label: 'nilai ujian', run: () => api.examScores(), apply: (v) => setExamScores((v as ExamScore[]) || []) },
       ]
       if (user?.role === 'OWNER') {
         tasks.push(
@@ -665,6 +677,22 @@ export default function App() {
     }
   }
 
+  const confirmDeleteLesson = (l: Lesson) => {
+    setConfirmErr('')
+    setConfirmAction({
+      title: 'Hapus Sesi Permanen?',
+      body: `Sesi "${l.title}" (${fmtDate(l.startsAt)}) beserta daftar peserta yang belum diabsen akan dihapus permanen. Jatah siklus siswa tidak berkurang.`,
+      confirmLabel: 'Ya, Hapus Sesi',
+      danger: true,
+      run: async () => {
+        await api.deleteLesson(l.id)
+        notify('Sesi dihapus')
+        if (selectedLesson?.lesson.id === l.id) setSelectedLesson(null)
+        refreshSome(['lessons', 'summary', 'audit'])
+      },
+    })
+  }
+
   const openLesson = async (id: string, keepFinishErr = false) => {
     const seq = ++openLessonSeqRef.current
     try {
@@ -673,6 +701,7 @@ export default function App() {
       setSelectedLesson(detail)
       setEditLessonOpen(false)
       setFinishTopic('')
+      setFinishTeacherId(detail.lesson.teacherId)
       if (!keepFinishErr) setFinishErr('')
       setFinishSubmit(true)
       setFinishState(
@@ -1069,9 +1098,18 @@ export default function App() {
                 title="Tagihan & Pembayaran"
                 subtitle="Terbitkan tagihan untuk siklus belum lunas; otomatis tampil di tautan orang tua."
                 action={
-                  <Button onClick={() => setShowCreate((v) => !v)}>
-                    <Plus size={15} /> Buat Tagihan
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href="/api/export/invoices"
+                      download
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#cbd5cf] bg-white text-xs font-semibold text-[#141c18] hover:bg-[#F4F8F5]"
+                    >
+                      <Download size={14} /> Ekspor CSV
+                    </a>
+                    <Button onClick={() => setShowCreate((v) => !v)}>
+                      <Plus size={15} /> Buat Tagihan
+                    </Button>
+                  </div>
                 }
               />
 
@@ -1239,6 +1277,33 @@ export default function App() {
                                     Kirim Tagihan
                                   </button>
                                 )}
+                                {inv.status === 'UNPAID' && inv.proofUploadedAt && (
+                                  <>
+                                    <Badge tone="brand">Bukti Terkirim</Badge>
+                                    <a
+                                      href={`/api/invoices/${inv.id}/proof`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center h-8 px-2.5 rounded-xl text-xs font-semibold border border-[#cbd5cf] bg-white text-[#141c18] hover:bg-[#F4F8F5]"
+                                    >
+                                      Lihat Bukti
+                                    </a>
+                                    <Button
+                                      size="sm"
+                                      onClick={async () => {
+                                        try {
+                                          await api.markInvoicePaid(inv.id, 'Transfer', 'Bukti transfer diverifikasi')
+                                          notify(`Tagihan ${inv.invoiceNo} disetujui & lunas`)
+                                          refreshAll()
+                                        } catch (ex: unknown) {
+                                          setErr(errMsg(ex, 'Gagal menyetujui pembayaran'))
+                                        }
+                                      }}
+                                    >
+                                      Setujui &amp; Lunas
+                                    </Button>
+                                  </>
+                                )}
                                 {inv.status === 'UNPAID' && inv.guardianPhone && (
                                   <button
                                     type="button"
@@ -1273,6 +1338,32 @@ export default function App() {
                             <span className="text-[#65716c] tabular">Jatuh tempo {fmtShortDate(inv.dueDate)}</span>
                           </div>
                           <div className="flex flex-wrap gap-2">
+                            {inv.status === 'UNPAID' && inv.proofUploadedAt && (
+                              <>
+                                <a
+                                  href={`/api/invoices/${inv.id}/proof`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center h-8 px-2.5 rounded-xl text-xs font-semibold border border-[#cbd5cf] bg-white text-[#141c18] hover:bg-[#F4F8F5]"
+                                >
+                                  Lihat Bukti
+                                </a>
+                                <Button
+                                  size="sm"
+                                  onClick={async () => {
+                                    try {
+                                      await api.markInvoicePaid(inv.id, 'Transfer', 'Bukti transfer diverifikasi')
+                                      notify(`Tagihan ${inv.invoiceNo} disetujui & lunas`)
+                                      refreshAll()
+                                    } catch (ex: unknown) {
+                                      setErr(errMsg(ex, 'Gagal menyetujui pembayaran'))
+                                    }
+                                  }}
+                                >
+                                  Setujui &amp; Lunas
+                                </Button>
+                              </>
+                            )}
                             {inv.status === 'UNPAID' && (
                               <>
                                 <Button size="sm" onClick={() => { setModalErr(''); setConfirmPayInv(inv) }}>
@@ -1338,7 +1429,21 @@ export default function App() {
               )}
               {(!isOwner || subTab === 'fees') && (
                 <div className="space-y-4">
-                  <PageHeader eyebrow="Honor Pengajar" title="Honor Guru" />
+                  <PageHeader
+                    eyebrow="Honor Pengajar"
+                    title="Honor Guru"
+                    action={
+                      isOwner && (
+                        <a
+                          href="/api/export/fees"
+                          download
+                          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#cbd5cf] bg-white text-xs font-semibold text-[#141c18] hover:bg-[#F4F8F5]"
+                        >
+                          <Download size={14} /> Ekspor CSV
+                        </a>
+                      )
+                    }
+                  />
                   {isOwner && (
                     <Panel title="Catat Pembayaran Honor Guru">
                       <form
@@ -1514,6 +1619,13 @@ export default function App() {
                 action={
                   isOwner && (
                     <div className="flex flex-wrap gap-2">
+                      <a
+                        href="/api/export/students"
+                        download
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#cbd5cf] bg-white text-xs font-semibold text-[#141c18] hover:bg-[#F4F8F5]"
+                      >
+                        <Download size={14} /> Ekspor CSV
+                      </a>
                       <Button variant="secondary" onClick={() => { setWizardDone(null); setWizardErr(''); setWizardOpen(true) }}>
                         Daftar Siswa Cepat
                       </Button>
@@ -1539,6 +1651,7 @@ export default function App() {
                             name: String(fd.get('name')),
                             level: String(fd.get('level')),
                             school: String(fd.get('school')),
+                            curriculum: String(fd.get('curriculum') || 'NASIONAL') as 'NASIONAL' | 'INTERNASIONAL',
                             guardianName: String(fd.get('guardianName')),
                             guardianPhone: String(fd.get('guardianPhone')),
                           })
@@ -1561,6 +1674,10 @@ export default function App() {
                         </Select>
                         <Input name="school" label="Sekolah (opsional)" />
                       </div>
+                      <Select name="curriculum" label="Kurikulum Sekolah" defaultValue="NASIONAL">
+                        <option value="NASIONAL">Nasional</option>
+                        <option value="INTERNASIONAL">Internasional</option>
+                      </Select>
                       <div className="grid grid-cols-2 gap-3">
                         <Input name="guardianName" label="Nama Wali *" required />
                         <Input name="guardianPhone" label="No. HP Wali *" type="tel" inputMode="tel" required />
@@ -1723,6 +1840,7 @@ export default function App() {
                           guardianPhone: String(fd.get('guardianPhone')),
                           address: String(fd.get('address')),
                           notes: String(fd.get('notes')),
+                          curriculum: String(fd.get('curriculum') || 'NASIONAL') as 'NASIONAL' | 'INTERNASIONAL',
                           active: fd.get('active') === 'on',
                         })
                         clearDirty('editStudent')
@@ -1743,6 +1861,10 @@ export default function App() {
                       ))}
                     </Select>
                     <Input name="school" label="Sekolah (opsional)" defaultValue={editingStudent.school} />
+                    <Select name="curriculum" label="Kurikulum Sekolah" defaultValue={editingStudent.curriculum || 'NASIONAL'}>
+                      <option value="NASIONAL">Nasional</option>
+                      <option value="INTERNASIONAL">Internasional</option>
+                    </Select>
                     <Input name="guardianName" label="Nama Wali *" required defaultValue={editingStudent.guardianName} />
                     <Input name="guardianPhone" label="No. HP Wali *" type="tel" inputMode="tel" required defaultValue={editingStudent.guardianPhone} />
                     <Input name="address" label="Alamat (opsional)" defaultValue={editingStudent.address} />
@@ -2008,6 +2130,7 @@ export default function App() {
               )}
 
               {isOwner && subTab === 'links' && (
+                <div className="space-y-4">
                 <Panel
                   title="Tautan Portal Orang Tua"
                   subtitle="Satu tautan permanen per siswa; tampilkan/salin kapan saja, ganti tautan bila bocor, cabut akses bila tidak diperlukan"
@@ -2083,6 +2206,125 @@ export default function App() {
                     </div>
                   )}
                 </Panel>
+
+                <Panel
+                  title="Pengumuman ke Wali"
+                  subtitle="Pengumuman aktif langsung tampil di Portal Wali; dapat juga dikirim langsung ke WhatsApp wali."
+                >
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      const form = e.currentTarget
+                      const fd = new FormData(form)
+                      const title = String(fd.get('title') || '').trim()
+                      const body = String(fd.get('body') || '').trim()
+                      if (!title || !body) {
+                        setErr('Judul dan isi pengumuman wajib diisi.')
+                        return
+                      }
+                      await withBusy('createAnnouncement', async () => {
+                        try {
+                          await api.createAnnouncement({ title, body })
+                          notify('Pengumuman diterbitkan ke Portal Wali')
+                          form.reset()
+                          refreshSome(['announcements', 'audit'])
+                        } catch (ex: unknown) {
+                          setErr(errMsg(ex, 'Gagal menerbitkan pengumuman'))
+                        }
+                      })
+                    }}
+                    className="space-y-3 mb-5 pb-5 border-b border-[#EEF2EF]"
+                  >
+                    <Input name="title" label="Judul Pengumuman *" required placeholder="Mis. Libur Akhir Tahun" />
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-semibold text-[#2f3b35]">Isi Pengumuman *</span>
+                      <textarea
+                        name="body"
+                        rows={2}
+                        required
+                        placeholder="Bimbel libur mulai tanggal..."
+                        className="w-full p-2.5 bg-white border border-[#cbd5cf] rounded-xl text-[13px] text-[#141c18]"
+                      />
+                    </label>
+                    <div className="flex justify-end">
+                      <Button type="submit" disabled={!!busy.createAnnouncement} loading={!!busy.createAnnouncement}>
+                        Terbitkan Pengumuman
+                      </Button>
+                    </div>
+                  </form>
+
+                  {announcements.length === 0 ? (
+                    <p className="text-[13px] text-[#65716c]">Belum ada pengumuman yang diterbitkan.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold text-[#2f3b35]">Target kirim WA:</span>
+                        <select
+                          value={announceWaStudentId}
+                          onChange={(e) => setAnnounceWaStudentId(e.target.value)}
+                          className="h-8 px-2.5 bg-[#F8FAF9] border border-[#E3E8E5] rounded-lg text-xs"
+                        >
+                          <option value="">Pilih siswa/wali...</option>
+                          {students
+                            .filter((s) => s.active && s.guardianPhone)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} — {s.guardianName} ({s.guardianPhone})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <div className="divide-y divide-[#EEF2EF]">
+                        {announcements.map((ann) => {
+                          const targetStu = students.find((s) => s.id === announceWaStudentId)
+                          const waHref = targetStu
+                            ? waUrl(
+                                targetStu.guardianPhone,
+                                `Halo ${targetStu.guardianName}, info dari ${settings?.name || 'Bimbel'}:\n*${ann.title}*\n${ann.body}`,
+                              )
+                            : ''
+                          return (
+                            <div key={ann.id} className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                              <div className="space-y-1">
+                                <p className="text-[13.5px] font-semibold">{ann.title}</p>
+                                <p className="text-xs text-[#4c5751] whitespace-pre-line">{ann.body}</p>
+                                <p className="text-[11px] text-[#65716c] tabular">{fmtDate(ann.createdAt)}</p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {waHref && (
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#316e4d]/40 text-[#316e4d] text-xs font-semibold hover:bg-[#eaf3ee]"
+                                  >
+                                    Kirim WA
+                                  </a>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={async () => {
+                                    try {
+                                      await api.deleteAnnouncement(ann.id)
+                                      notify('Pengumuman dihapus')
+                                      refreshSome(['announcements', 'audit'])
+                                    } catch (ex: unknown) {
+                                      setErr(errMsg(ex, 'Gagal menghapus pengumuman'))
+                                    }
+                                  }}
+                                >
+                                  Hapus
+                                </Button>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </Panel>
+                </div>
               )}
 
               {subTab === 'packages' && (
@@ -2113,6 +2355,7 @@ export default function App() {
                             subject: String(fd.get('subject')),
                             service: String(fd.get('service')) as 'GROUP' | 'PRIVATE',
                             location: String(fd.get('location')),
+                            curriculum: String(fd.get('curriculum') || 'NASIONAL') as 'NASIONAL' | 'INTERNASIONAL',
                           })
                           notify('Kelas ditambahkan')
                           form.reset()
@@ -2133,6 +2376,10 @@ export default function App() {
                         </Select>
                         <Input name="location" label="Lokasi / Ruang" required />
                       </div>
+                      <Select name="curriculum" label="Kurikulum Kelas" defaultValue="NASIONAL">
+                        <option value="NASIONAL">Nasional</option>
+                        <option value="INTERNASIONAL">Internasional</option>
+                      </Select>
                       <Button type="submit" disabled={!!busy.createClass} loading={!!busy.createClass}>{busy.createClass ? 'Menyimpan…' : 'Simpan Kelas'}</Button>
                     </form>
                   </Panel>
@@ -2221,6 +2468,9 @@ export default function App() {
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          <Badge tone={c.curriculum === 'INTERNASIONAL' ? 'warn' : 'neutral'}>
+                            {c.curriculum === 'INTERNASIONAL' ? 'Internasional' : 'Nasional'}
+                          </Badge>
                           <Badge tone="neutral">{serviceLabel(c.service)}</Badge>
                           {isOwner && (
                             <Button size="sm" variant="secondary" onClick={() => openClassMembers(c)}>
@@ -2275,7 +2525,7 @@ export default function App() {
                                 className="accent-[#316e4d]"
                               />
                               <span>
-                                {st.name} <span className="text-[#65716c]">({st.level})</span>
+                                {st.name} <span className="text-[#65716c]">({st.level}{st.curriculum === 'INTERNASIONAL' ? ' · Int.' : ''})</span>
                               </span>
                             </label>
                           ))}
@@ -2288,6 +2538,14 @@ export default function App() {
                           </p>
                         )}
                       </div>
+                      {selectedMemberIds.some((id) => {
+                        const stu = students.find((x) => x.id === id)
+                        return stu && (stu.curriculum || 'NASIONAL') !== (selectedClass.cls.curriculum || 'NASIONAL')
+                      }) && (
+                        <p className="text-[11px] bg-[#FEF3C7] text-[#92400E] px-2.5 py-1.5 rounded-lg">
+                          Catatan: ada siswa terpilih yang kurikulum sekolahnya berbeda dengan kurikulum kelas ({selectedClass.cls.curriculum === 'INTERNASIONAL' ? 'Internasional' : 'Nasional'}). Tetap bisa dimasukkan bila memang disengaja.
+                        </p>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-[#65716c]">
                           {selectedMemberIds.length > 0
@@ -2457,6 +2715,7 @@ export default function App() {
                 items={[
                   { id: 'lessons', label: 'Jadwal & Absen' },
                   { id: 'reports', label: 'Laporan & Review' },
+                  { id: 'scores', label: 'Nilai Ujian' },
                   { id: 'availability', label: isOwner ? 'Jadwal Kosong Guru' : 'Jadwal Kosong Saya' },
                 ]}
                 active={subTab}
@@ -2491,21 +2750,82 @@ export default function App() {
                 title="Jadwal & Kehadiran"
                 action={
                   isOwner && (
-                    <Button
-                      onClick={() => {
-                        if (showCreate) {
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
                           setShowCreate(false)
-                          setLessonCycleIds([])
-                        } else {
-                          openLessonCreate()
-                        }
-                      }}
-                    >
-                      <Plus size={15} /> Buat Jadwal
-                    </Button>
+                          setHolidayOpen((v) => !v)
+                        }}
+                      >
+                        Liburkan Tanggal
+                      </Button>
+                      <Button
+                        onClick={() => {
+                          setHolidayOpen(false)
+                          if (showCreate) {
+                            setShowCreate(false)
+                            setLessonCycleIds([])
+                          } else {
+                            openLessonCreate()
+                          }
+                        }}
+                      >
+                        <Plus size={15} /> Buat Jadwal
+                      </Button>
+                    </div>
                   )
                 }
               />
+
+              {isOwner && holidayOpen && (
+                <Panel title="Liburkan Jadwal (Hari Libur)">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      const fd = new FormData(e.currentTarget)
+                      await withBusy('holidayCancel', async () => {
+                        try {
+                          const res = await api.holidayCancel({
+                            startDate: String(fd.get('startDate') || ''),
+                            endDate: String(fd.get('endDate') || ''),
+                            classId: String(fd.get('classId') || ''),
+                            reason: String(fd.get('reason') || '').trim() || 'Hari Libur',
+                          })
+                          notify(`${fmtNum(res.cancelled)} sesi diliburkan (kuota & honor tidak terpotong)`)
+                          setHolidayOpen(false)
+                          refreshSome(['lessons', 'summary', 'audit'])
+                        } catch (ex: unknown) {
+                          setErr(errMsg(ex, 'Gagal meliburkan jadwal'))
+                        }
+                      })
+                    }}
+                    className="grid sm:grid-cols-2 gap-4"
+                  >
+                    <Input name="startDate" label="Dari Tanggal (WIB) *" type="date" required defaultValue={wibTodayYMD()} />
+                    <Input name="endDate" label="Sampai Tanggal (WIB) *" type="date" required defaultValue={wibTodayYMD()} />
+                    <Select name="classId" label="Kelas (opsional)">
+                      <option value="">Semua Kelas &amp; Privat</option>
+                      {classes
+                        .filter((c) => c.active)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </Select>
+                    <Input name="reason" label="Alasan Libur" defaultValue="Hari Libur" />
+                    <div className="sm:col-span-2 flex justify-end gap-2">
+                      <Button type="button" variant="secondary" onClick={() => setHolidayOpen(false)}>
+                        Batal
+                      </Button>
+                      <Button type="submit" variant="danger" disabled={!!busy.holidayCancel} loading={!!busy.holidayCancel}>
+                        Liburkan Sesi Terjadwal
+                      </Button>
+                    </div>
+                  </form>
+                </Panel>
+              )}
 
               {isOwner && showCreate && (
                 <Panel title="Buat Jadwal Sesi">
@@ -2799,6 +3119,17 @@ export default function App() {
                             </option>
                           ))}
                       </select>
+                      <select
+                        value={lessonSort}
+                        onChange={(e) => setLessonSort(e.target.value as typeof lessonSort)}
+                        aria-label="Urutkan sesi"
+                        className="h-8 px-2.5 bg-[#F8FAF9] border border-[#E3E8E5] rounded-lg text-xs"
+                      >
+                        <option value="DATE_ASC">Terdekat (Tanggal ↑)</option>
+                        <option value="DATE_DESC">Terbaru (Tanggal ↓)</option>
+                        <option value="TITLE_ASC">Judul (A–Z)</option>
+                        <option value="TEACHER_ASC">Guru (A–Z)</option>
+                      </select>
                       <SubTabBar
                         items={[
                           { id: 'ALL', label: 'Semua' },
@@ -2819,6 +3150,12 @@ export default function App() {
                         const lq = lessonQuery.trim().toLowerCase()
                         return !lq || l.title.toLowerCase().includes(lq) || (l.teacherName || '').toLowerCase().includes(lq)
                       })
+                      .sort((a, b) => {
+                        if (lessonSort === 'DATE_DESC') return b.startsAt.localeCompare(a.startsAt)
+                        if (lessonSort === 'TITLE_ASC') return a.title.localeCompare(b.title, 'id')
+                        if (lessonSort === 'TEACHER_ASC') return (a.teacherName || '').localeCompare(b.teacherName || '', 'id')
+                        return a.startsAt.localeCompare(b.startsAt)
+                      })
                       .map((l) => (
                       <div key={l.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
                         <div>
@@ -2838,6 +3175,11 @@ export default function App() {
                           <Button size="sm" variant="secondary" onClick={() => openLesson(l.id)}>
                             Detail
                           </Button>
+                          {isOwner && l.status !== 'COMPLETED' && (
+                            <Button size="sm" variant="danger" onClick={() => confirmDeleteLesson(l)}>
+                              Hapus
+                            </Button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -2889,6 +3231,15 @@ export default function App() {
                           Batalkan
                         </Button>
                           </>
+                        )}
+                        {selectedLesson.lesson.status !== 'COMPLETED' && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => confirmDeleteLesson(selectedLesson.lesson)}
+                          >
+                            Hapus
+                          </Button>
                         )}
                         </div>
                       )
@@ -3008,6 +3359,7 @@ export default function App() {
                                 nextSteps: '',
                               })),
                               submit: finishSubmit,
+                              actualTeacherId: finishTeacherId || selectedLesson.lesson.teacherId,
                             })
                             notify(
                               present.length > 0
@@ -3047,6 +3399,28 @@ export default function App() {
                           value={finishTopic}
                           onChange={(e) => setFinishTopic(e.target.value)}
                         />
+                        {isOwner && (
+                          <div className="space-y-1">
+                            <Select
+                              label="Diajar oleh"
+                              value={finishTeacherId}
+                              onChange={(e) => setFinishTeacherId(e.target.value)}
+                            >
+                              {teachers
+                                .filter((t) => t.active || t.id === selectedLesson.lesson.teacherId)
+                                .map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}{t.id === selectedLesson.lesson.teacherId ? ' (Terjadwal)' : ''}
+                                  </option>
+                                ))}
+                            </Select>
+                            {finishTeacherId && finishTeacherId !== selectedLesson.lesson.teacherId && (
+                              <p className="text-[11px] text-[#B45309]">
+                                Guru pengganti dipilih — honor sesi ini akan masuk ke guru yang mengajar.
+                              </p>
+                            )}
+                          </div>
+                        )}
                         {finishErr && (
                           <div className="text-xs bg-rose-50 border border-rose-200 text-rose-700 p-2.5 rounded-lg">
                             {finishErr}
@@ -3097,25 +3471,49 @@ export default function App() {
                                   </div>
                                 </div>
                                 {st.attendance === 'PRESENT' && (
-                                  <div className="grid sm:grid-cols-[1fr_130px] gap-2">
-                                    <textarea
-                                      rows={2}
-                                      value={st.progress}
-                                      onChange={(e) => setSt({ progress: e.target.value })}
-                                      placeholder="Perkembangan anak (boleh singkat, kosong = mengikuti dengan baik)"
-                                      className="w-full p-2.5 bg-white border border-[#cbd5cf] rounded-xl text-[13px] text-[#141c18]"
-                                    />
-                                    <select
-                                      value={st.understanding}
-                                      onChange={(e) => setSt({ understanding: e.target.value })}
-                                      className="h-9 px-2 bg-white border border-[#cbd5cf] rounded-xl text-xs self-start"
-                                      aria-label="Tingkat pemahaman"
-                                    >
-                                      <option value="Sangat Baik">Sangat Baik</option>
-                                      <option value="Baik">Baik</option>
-                                      <option value="Cukup">Cukup</option>
-                                      <option value="Perlu Latihan">Perlu Latihan</option>
-                                    </select>
+                                  <div className="space-y-1.5">
+                                    <div className="grid sm:grid-cols-[1fr_130px] gap-2">
+                                      <textarea
+                                        rows={2}
+                                        value={st.progress}
+                                        onChange={(e) => setSt({ progress: e.target.value })}
+                                        placeholder="Perkembangan anak (boleh singkat, kosong = mengikuti dengan baik)"
+                                        className="w-full p-2.5 bg-white border border-[#cbd5cf] rounded-xl text-[13px] text-[#141c18]"
+                                      />
+                                      <select
+                                        value={st.understanding}
+                                        onChange={(e) => setSt({ understanding: e.target.value })}
+                                        className="h-9 px-2 bg-white border border-[#cbd5cf] rounded-xl text-xs self-start"
+                                        aria-label="Tingkat pemahaman"
+                                      >
+                                        <option value="Sangat Baik">Sangat Baik</option>
+                                        <option value="Baik">Baik</option>
+                                        <option value="Cukup">Cukup</option>
+                                        <option value="Perlu Latihan">Perlu Latihan</option>
+                                      </select>
+                                    </div>
+                                    {(selectedLesson.participants || []).filter(
+                                      (other) => (finishState[other.id]?.attendance || 'PRESENT') === 'PRESENT',
+                                    ).length > 1 &&
+                                      st.progress.trim() && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setFinishState((prev) =>
+                                              Object.fromEntries(
+                                                Object.entries(prev).map(([id, v]) =>
+                                                  v.attendance === 'PRESENT'
+                                                    ? [id, { ...v, progress: st.progress, understanding: st.understanding }]
+                                                    : [id, v],
+                                                ),
+                                              ),
+                                            )
+                                          }
+                                          className="text-[11px] text-[#316e4d] font-semibold hover:underline cursor-pointer"
+                                        >
+                                          Salin progres &amp; pemahaman ke semua hadir
+                                        </button>
+                                      )}
                                   </div>
                                 )}
                               </div>
@@ -3274,6 +3672,149 @@ export default function App() {
                   </div>
                 )}
               </div>
+                </div>
+              )}
+
+              {subTab === 'scores' && (
+                <div className="space-y-4">
+                  <PageHeader
+                    eyebrow="Evaluasi Akademik"
+                    title="Nilai & Hasil Ujian"
+                    subtitle="Catat nilai ulangan, UTS, UAS, atau Try Out siswa. Nilai dari guru menunggu persetujuan Owner sebelum tampil di Portal Wali."
+                  />
+                  <Panel title="Catat Nilai Ujian">
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        const form = e.currentTarget
+                        const fd = new FormData(form)
+                        const studentId = String(fd.get('studentId') || '')
+                        const subject = String(fd.get('subject') || '').trim()
+                        const score = Number(fd.get('score') || 0)
+                        const examDate = String(fd.get('examDate') || '')
+                        if (!studentId || !subject || !examDate) {
+                          setErr('Siswa, mata pelajaran, dan tanggal ujian wajib diisi.')
+                          return
+                        }
+                        await withBusy('createExamScore', async () => {
+                          try {
+                            await api.createExamScore({
+                              studentId,
+                              examType: String(fd.get('examType') || 'ULANGAN') as ExamScore['examType'],
+                              subject,
+                              score,
+                              examDate,
+                              note: String(fd.get('note') || '').trim(),
+                            })
+                            notify(isOwner ? 'Nilai ujian dicatat & disetujui' : 'Nilai ujian dicatat (menunggu review Owner)')
+                            form.reset()
+                            refreshSome(['examScores', 'audit'])
+                          } catch (ex: unknown) {
+                            setErr(errMsg(ex, 'Gagal mencatat nilai ujian'))
+                          }
+                        })
+                      }}
+                      className="grid sm:grid-cols-3 gap-3"
+                    >
+                      <Select name="studentId" label="Siswa *" required>
+                        <option value="">Pilih siswa...</option>
+                        {students
+                          .filter((s) => s.active)
+                          .map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.level})
+                            </option>
+                          ))}
+                      </Select>
+                      <Select name="examType" label="Jenis Ujian *" required defaultValue="ULANGAN">
+                        <option value="ULANGAN">Ulangan</option>
+                        <option value="UTS">UTS</option>
+                        <option value="UAS">UAS</option>
+                        <option value="TRY_OUT">Try Out</option>
+                      </Select>
+                      <Input name="subject" label="Mata Pelajaran *" required placeholder="Mis. Matematika" />
+                      <Input name="score" label="Nilai (0–100) *" type="number" min={0} max={100} required defaultValue={80} />
+                      <Input name="examDate" label="Tanggal Ujian *" type="date" required defaultValue={wibTodayYMD()} />
+                      <Input name="note" label="Catatan (opsional)" placeholder="Mis. Materi pecahan" />
+                      <div className="sm:col-span-3 flex justify-end">
+                        <Button type="submit" disabled={!!busy.createExamScore} loading={!!busy.createExamScore}>
+                          Simpan Nilai
+                        </Button>
+                      </div>
+                    </form>
+                  </Panel>
+
+                  <Panel title="Riwayat Nilai Ujian">
+                    {examScores.length === 0 ? (
+                      <p className="text-[13px] text-[#65716c]">Belum ada nilai ujian yang dicatat.</p>
+                    ) : (
+                      <div className="divide-y divide-[#EEF2EF]">
+                        {examScores.map((sc, idx) => {
+                          const prev = examScores.slice(idx + 1).find(
+                            (p) => p.studentId === sc.studentId && p.subject.toLowerCase() === sc.subject.toLowerCase(),
+                          )
+                          const delta = prev ? sc.score - prev.score : null
+                          return (
+                            <div key={sc.id} className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div>
+                                <p className="text-[13.5px] font-semibold flex flex-wrap items-center gap-2">
+                                  <span>{sc.studentName}</span>
+                                  <span className="text-xs font-normal text-[#65716c]">· {sc.subject} ({sc.examType})</span>
+                                  <Badge tone="brand">{fmtNum(sc.score)}</Badge>
+                                  {delta !== null && delta !== 0 && (
+                                    <span className={`text-xs font-semibold tabular ${delta > 0 ? 'text-[#316e4d]' : 'text-[#B91C1C]'}`}>
+                                      {delta > 0 ? `+${delta}` : delta} vs sebelumnya
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-xs text-[#65716c] tabular">
+                                  {sc.examDate} · Dicatat oleh {sc.authorName}{sc.note ? ` · ${sc.note}` : ''}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <Badge tone={sc.status === 'APPROVED' ? 'brand' : 'warn'}>
+                                  {sc.status === 'APPROVED' ? 'Disetujui' : 'Menunggu Review'}
+                                </Badge>
+                                {isOwner && sc.status === 'PENDING' && (
+                                  <Button
+                                    size="sm"
+                                    onClick={async () => {
+                                      try {
+                                        await api.approveExamScore(sc.id)
+                                        notify('Nilai disetujui & tampil di Portal Wali')
+                                        refreshSome(['examScores', 'audit'])
+                                      } catch (ex: unknown) {
+                                        setErr(errMsg(ex, 'Gagal menyetujui nilai'))
+                                      }
+                                    }}
+                                  >
+                                    Setujui
+                                  </Button>
+                                )}
+                                {isOwner && (
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    onClick={async () => {
+                                      try {
+                                        await api.deleteExamScore(sc.id)
+                                        notify('Catatan nilai dihapus')
+                                        refreshSome(['examScores', 'audit'])
+                                      } catch (ex: unknown) {
+                                        setErr(errMsg(ex, 'Gagal menghapus nilai'))
+                                      }
+                                    }}
+                                  >
+                                    Hapus
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </Panel>
                 </div>
               )}
 
@@ -3483,16 +4024,39 @@ export default function App() {
                 eyebrow="Evaluasi Belajar"
                 title="Laporan & Review"
                 action={
-                  <SubTabBar
-                    items={[
-                      { id: 'ALL', label: 'Semua' },
-                      { id: 'SUBMITTED', label: 'Menunggu Review' },
-                      { id: 'APPROVED', label: 'Disetujui' },
-                      { id: 'DRAFT', label: 'Draft / Revisi' },
-                    ]}
-                    active={reportFilter}
-                    onChange={(id) => setReportFilter(id as typeof reportFilter)}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isOwner && reports.filter((r) => r.status === 'SUBMITTED').length > 0 && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          const cnt = reports.filter((r) => r.status === 'SUBMITTED').length
+                          setConfirmErr('')
+                          setConfirmAction({
+                            title: 'Setujui Semua Laporan?',
+                            body: `${fmtNum(cnt)} laporan yang menunggu review akan disetujui sekaligus dan langsung tampil di portal wali.`,
+                            confirmLabel: `Ya, Setujui ${fmtNum(cnt)} Laporan`,
+                            run: async () => {
+                              const res = await api.approveAllReports()
+                              notify(`${fmtNum(res.approved)} laporan disetujui`)
+                              refreshSome(['reports', 'summary', 'audit'])
+                            },
+                          })
+                        }}
+                      >
+                        Setujui Semua ({fmtNum(reports.filter((r) => r.status === 'SUBMITTED').length)})
+                      </Button>
+                    )}
+                    <SubTabBar
+                      items={[
+                        { id: 'ALL', label: 'Semua' },
+                        { id: 'SUBMITTED', label: 'Menunggu Review' },
+                        { id: 'APPROVED', label: 'Disetujui' },
+                        { id: 'DRAFT', label: 'Draft / Revisi' },
+                      ]}
+                      active={reportFilter}
+                      onChange={(id) => setReportFilter(id as typeof reportFilter)}
+                    />
+                  </div>
                 }
               />
               <Panel>
@@ -3899,6 +4463,62 @@ export default function App() {
                       </form>
                     </Panel>
                   )}
+                  {transferTeacher && (
+                    <Panel title={`Pindahkan Semua Sesi — ${transferTeacher.name}`}>
+                      <form
+                        key={transferTeacher.id}
+                        onSubmit={async (e) => {
+                          e.preventDefault()
+                          const fd = new FormData(e.currentTarget)
+                          const toTeacherId = String(fd.get('toTeacherId') || '')
+                          if (!toTeacherId) {
+                            setErr('Pilih guru tujuan terlebih dahulu.')
+                            return
+                          }
+                          await withBusy('transferTeacher', async () => {
+                            try {
+                              const res = await api.transferTeacherLessons(transferTeacher.id, {
+                                toTeacherId,
+                                deactivate: fd.get('deactivate') === 'on',
+                              })
+                              notify(`${fmtNum(res.transferred)} sesi terjadwal dipindahkan`)
+                              setTransferTeacher(null)
+                              refreshSome(['teachers', 'lessons', 'summary', 'audit'])
+                            } catch (ex: unknown) {
+                              setErr(errMsg(ex, 'Gagal memindahkan sesi guru'))
+                            }
+                          })
+                        }}
+                        className="space-y-4"
+                      >
+                        <p className="text-xs text-[#65716c]">
+                          Memindahkan semua sesi berstatus Terjadwal ke guru pengganti (dicek bentrok). Riwayat sesi selesai dan honor lama tetap milik {transferTeacher.name}.
+                        </p>
+                        <Select name="toTeacherId" label="Guru Pengganti / Tujuan *" required>
+                          <option value="">Pilih guru aktif...</option>
+                          {teachers
+                            .filter((x) => x.active && x.id !== transferTeacher.id)
+                            .map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.name} ({roleLabel(x.role)})
+                              </option>
+                            ))}
+                        </Select>
+                        <label className="flex items-center gap-2 text-xs text-[#2f3b35]">
+                          <input type="checkbox" name="deactivate" defaultChecked className="accent-[#316e4d]" />
+                          Sekaligus nonaktifkan akun {transferTeacher.name}
+                        </label>
+                        <div className="flex justify-end gap-2">
+                          <Button type="button" variant="secondary" onClick={() => setTransferTeacher(null)}>
+                            Batal
+                          </Button>
+                          <Button type="submit" disabled={!!busy.transferTeacher} loading={!!busy.transferTeacher}>
+                            Pindahkan Sesi
+                          </Button>
+                        </div>
+                      </form>
+                    </Panel>
+                  )}
                   <Panel>
                     <div className="divide-y divide-[#EEF2EF]">
                       {teachers.map((t) => (
@@ -3915,9 +4535,30 @@ export default function App() {
                           <div className="flex items-center gap-2">
                             <Badge tone={t.active ? 'brand' : 'neutral'}>{t.active ? 'Aktif' : 'Nonaktif'}</Badge>
                             {t.role === 'TEACHER' && (
-                              <Button size="sm" variant="secondary" onClick={() => setEditingTeacher(t)}>
-                                Edit
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setShowCreate(false)
+                                    setEditingTeacher(null)
+                                    setTransferTeacher(t)
+                                  }}
+                                >
+                                  Pindahkan Sesi
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setShowCreate(false)
+                                    setTransferTeacher(null)
+                                    setEditingTeacher(t)
+                                  }}
+                                >
+                                  Edit
+                                </Button>
+                              </>
                             )}
                           </div>
                         </div>

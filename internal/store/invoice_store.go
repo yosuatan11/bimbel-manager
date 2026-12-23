@@ -15,7 +15,7 @@ func (s *SQLiteStore) ListInvoices(ctx context.Context, status string) ([]Invoic
 	query := `
 		SELECT inv.id, inv.invoice_no, inv.cycle_id, c.name, inv.student_id, st.name,
 		       st.guardian_name, st.guardian_phone, inv.amount, inv.due_date, inv.status,
-		       inv.payment_info, inv.notes, inv.paid_at, inv.created_at
+		       inv.payment_info, inv.notes, inv.paid_at, inv.proof_uploaded_at, inv.created_at
 		FROM invoices inv
 		JOIN cycles c ON c.id = inv.cycle_id
 		JOIN students st ON st.id = inv.student_id
@@ -39,7 +39,7 @@ func (s *SQLiteStore) ListInvoices(ctx context.Context, status string) ([]Invoic
 		var inv Invoice
 		if err := rows.Scan(&inv.ID, &inv.InvoiceNo, &inv.CycleID, &inv.CycleName, &inv.StudentID,
 			&inv.StudentName, &inv.GuardianName, &inv.GuardianPhone, &inv.Amount, &inv.DueDate,
-			&inv.Status, &inv.PaymentInfo, &inv.Notes, &inv.PaidAt, &inv.CreatedAt); err != nil {
+			&inv.Status, &inv.PaymentInfo, &inv.Notes, &inv.PaidAt, &inv.ProofUploadedAt, &inv.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, inv)
@@ -214,4 +214,61 @@ func (s *SQLiteStore) CancelInvoice(ctx context.Context, actorID, invoiceID stri
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *SQLiteStore) SaveInvoiceProof(ctx context.Context, studentID, invoiceID, mimeType string, data []byte) error {
+	if len(data) == 0 || len(data) > 2*1024*1024 {
+		return domain.NewBusinessError("Ukuran file bukti transfer harus antara 1 byte sampai 2 MB.")
+	}
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/webp":
+	default:
+		return domain.NewBusinessError("Format bukti transfer harus JPG, PNG, atau WebP.")
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var ownerStuID, invNo, status string
+	err = tx.QueryRowContext(ctx, `
+		SELECT student_id, invoice_no, status FROM invoices WHERE id = ?
+	`, invoiceID).Scan(&ownerStuID, &invNo, &status)
+	if errors.Is(err, sql.ErrNoRows) || ownerStuID != studentID {
+		return domain.NewBusinessError("Tagihan tidak ditemukan.")
+	}
+	if err != nil {
+		return err
+	}
+	if status != "UNPAID" {
+		return domain.NewBusinessError("Bukti transfer hanya dapat diunggah untuk tagihan yang belum lunas.")
+	}
+
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE invoices SET proof_mime = ?, proof_data = ?, proof_uploaded_at = ? WHERE id = ?
+	`, mimeType, data, now, invoiceID); err != nil {
+		return err
+	}
+	if err := logAudit(tx, "parent:"+studentID, "UPLOAD_INVOICE_PROOF", invoiceID, "Wali mengunggah bukti transfer untuk tagihan "+invNo); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLiteStore) GetInvoiceProof(ctx context.Context, invoiceID string) (string, []byte, error) {
+	var mime string
+	var data []byte
+	err := s.db.QueryRowContext(ctx, `
+		SELECT proof_mime, proof_data FROM invoices WHERE id = ?
+	`, invoiceID).Scan(&mime, &data)
+	if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
+		return "", nil, domain.NewBusinessError("Bukti transfer belum diunggah.")
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return mime, data, nil
 }

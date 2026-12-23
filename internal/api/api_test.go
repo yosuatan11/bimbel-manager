@@ -107,7 +107,7 @@ func TestEndToEndAPIAndAuthFlows(t *testing.T) {
 
 	// 3. Create cycle + invoice + mark invoice paid
 	_, rawCyc := owner.do("POST", "/api/cycles", map[string]any{
-		"studentId": stu.ID, "name": "Privat 4x", "service": "PRIVATE", "price": 400000, "total": 4,
+		"studentId": stu.ID, "name": "Privat 4x", "service": "PRIVATE", "price": 400000, "total": 4, "feePerSession": 50000,
 	})
 	var cyc store.Cycle
 	_ = json.Unmarshal(rawCyc, &cyc)

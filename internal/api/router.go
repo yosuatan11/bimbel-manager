@@ -38,6 +38,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 	// (the local nginx reverse proxy).
 
 	r.Get("/p/{token}", h.renderParentPortal)
+	r.Post("/p/{token}/invoices/{invoiceId}/proof", h.uploadParentInvoiceProof)
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +63,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/users", h.listUsers)
 			r.With(h.requireOwner).Post("/users", h.createTeacher)
 			r.With(h.requireOwner).Put("/users/{id}", h.updateTeacher)
+			r.With(h.requireOwner).Post("/users/{id}/transfer-lessons", h.transferTeacherLessons)
 
 			// Students & Cycles
 			r.Get("/students", h.listStudents)
@@ -91,8 +93,10 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/lessons/{id}", h.getLessonDetail)
 			// Lesson management is owner-only; teachers submit availability instead.
 			r.With(h.requireOwner).Post("/lessons", h.createLesson)
+			r.With(h.requireOwner).Post("/lessons/holiday", h.holidayCancelLessons)
 			r.With(h.requireOwner).Put("/lessons/{id}", h.updateLesson)
 			r.With(h.requireOwner).Post("/lessons/{id}/cancel", h.cancelLesson)
+			r.With(h.requireOwner).Delete("/lessons/{id}", h.deleteLesson)
 			r.With(h.requireOwner).Post("/lessons/{id}/participants", h.addParticipant)
 			r.With(h.requireOwner).Post("/lessons/{id}/duplicate", h.duplicateLesson)
 
@@ -108,6 +112,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Post("/reports/copy-topic", h.copyClassTopic)
 			r.Post("/reports/{id}/submit", h.submitReport)
 			r.With(h.requireOwner).Post("/reports/{id}/review", h.reviewReport)
+			r.With(h.requireOwner).Post("/reports/approve-all", h.approveAllReports)
 
 			// Fees, Payouts & Invoices
 			r.Get("/fees", h.listFees)
@@ -117,6 +122,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Post("/invoices", h.createInvoice)
 			r.With(h.requireOwner).Post("/invoices/{id}/pay", h.markInvoicePaid)
 			r.With(h.requireOwner).Post("/invoices/{id}/cancel", h.cancelInvoice)
+			r.With(h.requireOwner).Get("/invoices/{id}/proof", h.getInvoiceProof)
 
 			// Parent Links, Settings, Audit & Backup (OWNER only)
 			r.With(h.requireOwner).Put("/settings", h.updateSettings)
@@ -126,6 +132,18 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Post("/parent-links/{id}/revoke", h.revokeParentLink)
 			r.With(h.requireOwner).Get("/audit", h.listAudit)
 			r.With(h.requireOwner).Get("/backup", h.downloadBackup)
+			r.With(h.requireOwner).Get("/export/students", h.exportStudents)
+			r.With(h.requireOwner).Get("/export/invoices", h.exportInvoices)
+			r.With(h.requireOwner).Get("/export/fees", h.exportFees)
+
+			r.Get("/announcements", h.listAnnouncements)
+			r.With(h.requireOwner).Post("/announcements", h.createAnnouncement)
+			r.With(h.requireOwner).Delete("/announcements/{id}", h.deleteAnnouncement)
+
+			r.Get("/exam-scores", h.listExamScores)
+			r.Post("/exam-scores", h.createExamScore)
+			r.With(h.requireOwner).Post("/exam-scores/{id}/approve", h.approveExamScore)
+			r.With(h.requireOwner).Delete("/exam-scores/{id}", h.deleteExamScore)
 		})
 	})
 

@@ -443,3 +443,32 @@ Keputusan owner: kurikulum diatur **di kelas**, bukan di siswa.
   dasar). Keputusan di owner.
 - Siswa pindah sekolah/kurikulum: pindahkan keikutsertaannya ke kelas
   kurikulum baru, sisa kuota ikut.
+
+---
+
+## 9. Status Pengerjaan Planning (23 Desember 2026)
+
+Perbaikan berdasarkan planning terpasang di produksi 23 Desember 2026
+jam 14.04, tes otomatis lulus, produksi 200.
+
+### Sudah dikerjakan
+
+- Bukti transfer wali: unggah di portal, owner setujui, tagihan lunas.
+- Pengumuman ke wali.
+- Nilai ujian dengan persetujuan owner sebelum tampil ke wali.
+- Ekspor siswa, tagihan, honor ke CSV.
+- Liburkan sesi per rentang tanggal.
+- Pindahkan semua jadwal guru berhenti ke guru lain.
+- Guru pengganti: "Diajar oleh" di Selesaikan Sesi, honor ke yang mengajar.
+- Setujui semua laporan satu sesi.
+- Kurikulum Nasional/Internasional dikenal di data.
+- Hapus sesi oleh owner.
+
+### Belum dikerjakan
+
+- Model keikutsertaan: menu masih Siswa & Paket / Kelas & Pilihan Paket /
+  Jadwal terpisah. Privat di halaman Siswa, jadwal otomatis dari kelas,
+  kelas satu nama banyak Pilihan Jam belum ada.
+- Trial, cicilan, diskon kakak-beradik, wali banyak anak, pindah kelas,
+  kelas intensif, peran Admin.
+- Aturan satu formulir satu tampilan belum terverifikasi di layar.
