@@ -506,3 +506,17 @@ Terpasang di produksi jam 15.08, tes lulus, produksi 200:
 
 - **Diskon per siswa** saat enrollment, dengan catatan diskon; tidak boleh
   melebihi harga paket, tagihan memakai harga bersih.
+
+### Bug testing 23 Des 2026 diperbaiki
+
+- Bentrok jadwal siswa diperingatkan saat enrollment (non-blocking).
+- Keikutsertaan Berhenti/Cuti: sesi mendatang tanpa peserta dibatalkan,
+  tidak tampil Terjadwal di jadwal/portal.
+- Pindah jadwal guru berhenti hanya bentrok sesi SCHEDULED berpeserta guru
+  tujuan; sesi COMPLETED/kosong tidak lagi memblokir.
+- UI Siswa: tombol Pindah Kelas satu; perpanjang massal menutup siklus lama
+  sebagai Selesai (riwayat), bukan aktif dobel.
+- Navigasi mobile: grid bawah mengikuti jumlah menu (owner 6), klik Siswa
+  berpindah normal.
+- Nilai ujian guru berstatus PENDING tidak tampil di portal sebelum
+  disetujui owner (terbukti tes terarah nilai unik).

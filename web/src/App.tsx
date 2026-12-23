@@ -1992,8 +1992,9 @@ export default function App() {
                                           </span>
                                           {c.status === 'PAUSED' && <Badge tone="warn">Cuti</Badge>}
                                           {c.status === 'STOPPED' && <Badge tone="neutral">Berhenti</Badge>}
+                                          {c.status === 'COMPLETED' && <Badge tone="neutral">Selesai (riwayat)</Badge>}
                                           <Badge tone={c.paidAt ? 'brand' : 'warn'}>{cycleStateLabel(c.state)}</Badge>
-                                          {isOwner && !c.paidAt && c.status !== 'STOPPED' && (
+                                          {isOwner && !c.paidAt && c.status !== 'STOPPED' && c.status !== 'COMPLETED' && (
                                             <button
                                               type="button"
                                               onClick={() => {
@@ -2005,7 +2006,7 @@ export default function App() {
                                               Lunas
                                             </button>
                                           )}
-                                          {isStaff && c.status !== 'STOPPED' && c.service === 'GROUP' && c.total - c.usedSlots > 0 && (
+                                          {isStaff && c.status !== 'STOPPED' && c.status !== 'COMPLETED' && c.service === 'GROUP' && c.total - c.usedSlots > 0 && (
                                             <button
                                               type="button"
                                               onClick={() => {
@@ -2018,7 +2019,7 @@ export default function App() {
                                               Pindah Kelas
                                             </button>
                                           )}
-                                          {isOwner && c.status !== 'STOPPED' && (
+                                          {isOwner && c.status !== 'STOPPED' && c.status !== 'COMPLETED' && (
                                             <button
                                               type="button"
                                               title={
@@ -2058,7 +2059,7 @@ export default function App() {
                                               Aktifkan
                                             </button>
                                           )}
-                                          {isOwner && c.status !== 'PAUSED' && c.status !== 'STOPPED' && (
+                                          {isOwner && c.status !== 'PAUSED' && c.status !== 'STOPPED' && c.status !== 'COMPLETED' && (
                                             <button
                                               type="button"
                                               onClick={async () => {
@@ -2075,20 +2076,7 @@ export default function App() {
                                               Cuti
                                             </button>
                                           )}
-                                          {isStaff && c.status !== 'STOPPED' && c.service === 'GROUP' && c.total - c.usedSlots > 0 && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                const alt = classes.find((x) => x.active && !x.archived && x.id !== c.classId)
-                                                setTransferToClassId(alt?.id || '')
-                                                setTransferCycleModal({ cycle: c, studentName: s.name })
-                                              }}
-                                              className="text-[#316e4d] font-semibold hover:underline cursor-pointer"
-                                            >
-                                              Pindah Kelas
-                                            </button>
-                                          )}
-                                          {isOwner && c.status !== 'STOPPED' && (
+                                          {isOwner && c.status !== 'STOPPED' && c.status !== 'COMPLETED' && (
                                             <button
                                               type="button"
                                               onClick={() => setStopModal({ cycle: c, studentName: s.name })}
@@ -2204,6 +2192,9 @@ export default function App() {
                                 <span className="text-[#65716c] tabular">
                                   {fmtNum(c.usedSlots)}/{fmtNum(c.total)}
                                 </span>
+                                {c.status === 'COMPLETED' && <Badge tone="neutral">Selesai (riwayat)</Badge>}
+                                {c.status === 'STOPPED' && <Badge tone="neutral">Berhenti</Badge>}
+                                {c.status === 'PAUSED' && <Badge tone="warn">Cuti</Badge>}
                                 <Badge tone={c.paidAt ? 'brand' : 'warn'}>{cycleStateLabel(c.state)}</Badge>
                                 {isOwner && !c.paidAt && (
                                   <button
@@ -4754,9 +4745,8 @@ export default function App() {
 
       {/* Mobile Bottom Nav (Pas 5 tombol untuk Pemilik, 4 untuk Guru) */}
       <nav
-        className={`md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E8E5] grid z-40 ${
-          isOwner ? 'grid-cols-5' : 'grid-cols-4'
-        }`}
+        className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-[#E3E8E5] grid z-50"
+        style={{ gridTemplateColumns: `repeat(${navItems.filter((n) => !n.ownerOnly || isOwner).length}, minmax(0, 1fr))` }}
       >
         {navItems
           .filter((n) => !n.ownerOnly || isOwner)
@@ -5239,7 +5229,7 @@ export default function App() {
                       discountNote: String(fd.get('discountNote') || '').trim(),
                     })
                     notify(
-                      `${res.lessonsCreated > 0 ? `${fmtNum(res.lessonsCreated)} jadwal dibuat & ` : ''}siswa terdaftar${res.warnings?.length ? ` (${res.warnings[0]})` : ''}`,
+                      `${res.lessonsCreated > 0 ? `${fmtNum(res.lessonsCreated)} jadwal dibuat & ` : ''}siswa terdaftar${res.warnings?.length ? ` (${res.warnings.join(' ')})` : ''}`,
                     )
                   } else {
                     const teacherId = String(fd.get('teacherId') || '')

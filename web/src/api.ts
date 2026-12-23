@@ -77,7 +77,7 @@ export interface Cycle {
   teacherName?: string
   daysOfWeek?: number[]
   startTime?: string
-  status?: 'ACTIVE' | 'PAUSED' | 'STOPPED'
+  status?: 'ACTIVE' | 'PAUSED' | 'STOPPED' | 'COMPLETED'
 }
 
 export interface ClassSchedule {
@@ -121,7 +121,7 @@ export interface EnrollResult {
 }
 
 export interface CycleStatusResult {
-  status: 'ACTIVE' | 'PAUSED' | 'STOPPED'
+  status: 'ACTIVE' | 'PAUSED' | 'STOPPED' | 'COMPLETED'
   remainingSlots: number
   refundAmount: number
   classArchived: boolean
@@ -373,7 +373,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateCycleStatus: (id: string, body: { status: 'ACTIVE' | 'PAUSED' | 'STOPPED'; quotaAction?: 'FORFEIT' | 'FREEZE' | 'REFUND' }) =>
+  updateCycleStatus: (id: string, body: { status: 'ACTIVE' | 'PAUSED' | 'STOPPED' | 'COMPLETED'; quotaAction?: 'FORFEIT' | 'FREEZE' | 'REFUND' }) =>
     req<CycleStatusResult>(`/api/cycles/${id}/status`, { method: 'POST', body: JSON.stringify(body) }),
   transferCycleClass: (id: string, body: { toClassId: string; toScheduleId: string }) =>
     req<{ remainingSlots: number }>(`/api/cycles/${id}/transfer-class`, { method: 'POST', body: JSON.stringify(body) }),

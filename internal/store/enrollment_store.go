@@ -438,6 +438,51 @@ func enrollStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in EnrollS
 		teacherIDPtr = &in.TeacherID
 	}
 
+	// Peringatan bentrok jadwal SISWA (non-blocking): bandingkan rutinitas baru
+	// dengan keikutsertaan aktif siswa yang lain pada hari & jam tumpang tindih.
+	if daysCSV != "" && startTime != "" {
+		if newStart, err := parseHHMMMinutes(startTime); err == nil {
+			newDur := durationMin
+			if newDur <= 0 {
+				newDur = 60
+			}
+			newDays := map[int]bool{}
+			for _, d := range parseDaysCSV(daysCSV) {
+				newDays[d] = true
+			}
+			oRows, qerr := tx.QueryContext(ctx, `
+				SELECT c.name, c.days_of_week, c.start_time, COALESCE(cs.duration_minutes, 60)
+				FROM cycles c
+				LEFT JOIN class_schedules cs ON cs.id = c.schedule_id
+				WHERE c.student_id = ? AND COALESCE(c.status, 'ACTIVE') = 'ACTIVE'
+				  AND c.days_of_week != '' AND c.start_time != ''
+			`, in.StudentID)
+			if qerr == nil {
+				for oRows.Next() {
+					var oName, oDays, oTime string
+					var oDur int
+					if err := oRows.Scan(&oName, &oDays, &oTime, &oDur); err != nil {
+						continue
+					}
+					oStart, err := parseHHMMMinutes(oTime)
+					if err != nil {
+						continue
+					}
+					if !(newStart < oStart+oDur && oStart < newStart+newDur) {
+						continue
+					}
+					for _, od := range parseDaysCSV(oDays) {
+						if newDays[od] {
+							warnings = append([]string{fmt.Sprintf("Bentrok jadwal siswa: %s tumpang tindih dengan %s (%s).", cycName, oName, oTime)}, warnings...)
+							break
+						}
+					}
+				}
+				_ = oRows.Close()
+			}
+		}
+	}
+
 	if in.Discount < 0 || in.Discount > price {
 		return EnrollResult{}, domain.NewBusinessError("Diskon tidak boleh melebihi harga paket.")
 	}
@@ -589,6 +634,15 @@ func (s *SQLiteStore) UpdateCycleStatus(ctx context.Context, actorID, cycleID st
 		`, cycleID, now); err != nil {
 			return CycleStatusResult{}, err
 		}
+		// Batalkan sesi mendatang yang tidak lagi punya peserta (mis. privat
+		// berhenti) agar tidak tampil di jadwal/portal sebagai Terjadwal.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE lessons SET status = 'CANCELLED', version = version + 1
+			WHERE status = 'SCHEDULED' AND starts_at >= ?
+			  AND NOT EXISTS (SELECT 1 FROM participations p WHERE p.lesson_id = lessons.id)
+		`, now); err != nil {
+			return CycleStatusResult{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE cycles SET status = ? WHERE id = ?`, in.Status, cycleID); err != nil {
 			return CycleStatusResult{}, err
 		}
@@ -697,7 +751,24 @@ func (s *SQLiteStore) RenewClassCycles(ctx context.Context, actorID, classID str
 	if len(targets) == 0 {
 		return 0, domain.NewBusinessError("Belum ada anggota aktif berjadwal di kelas ini untuk diperpanjang.")
 	}
+	now := nowUTC()
 	for _, t := range targets {
+		// Tutup siklus lama kelas ini: keluarkan dari sesi mendatang dan
+		// tandai COMPLETED agar tidak tampil aktif dobel dengan siklus baru.
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM participations
+			WHERE attendance IS NULL
+			  AND cycle_id IN (SELECT id FROM cycles WHERE student_id = ? AND class_id = ? AND COALESCE(status,'ACTIVE') = 'ACTIVE')
+			  AND lesson_id IN (SELECT id FROM lessons WHERE status = 'SCHEDULED' AND starts_at >= ?)
+		`, t.stuID, classID, now); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE cycles SET status = 'COMPLETED'
+			WHERE student_id = ? AND class_id = ? AND COALESCE(status,'ACTIVE') = 'ACTIVE'
+		`, t.stuID, classID); err != nil {
+			return 0, err
+		}
 		if _, err := enrollStudentTx(ctx, tx, actorID, EnrollStudentInput{
 			StudentID: t.stuID, ClassID: classID, ScheduleID: t.schID,
 		}); err != nil {

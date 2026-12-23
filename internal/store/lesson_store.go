@@ -582,6 +582,7 @@ func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromT
 	fromRows, err := tx.QueryContext(ctx, `
 		SELECT title, starts_at, ends_at FROM lessons
 		WHERE teacher_id = ? AND status = 'SCHEDULED'
+		  AND EXISTS (SELECT 1 FROM participations p WHERE p.lesson_id = lessons.id AND p.attendance IS NULL)
 	`, fromTeacherID)
 	if err != nil {
 		return 0, err
@@ -606,7 +607,7 @@ func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromT
 
 	targetRows, err := tx.QueryContext(ctx, `
 		SELECT starts_at, ends_at FROM lessons
-		WHERE teacher_id = ? AND status != 'CANCELLED'
+		WHERE teacher_id = ? AND status = 'SCHEDULED'
 	`, in.ToTeacherID)
 	if err != nil {
 		return 0, err
@@ -640,6 +641,7 @@ func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromT
 	res, err := tx.ExecContext(ctx, `
 		UPDATE lessons SET teacher_id = ?, version = version + 1
 		WHERE teacher_id = ? AND status = 'SCHEDULED'
+		  AND EXISTS (SELECT 1 FROM participations p WHERE p.lesson_id = lessons.id AND p.attendance IS NULL)
 	`, in.ToTeacherID, fromTeacherID)
 	if err != nil {
 		return 0, err
