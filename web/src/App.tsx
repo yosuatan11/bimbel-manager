@@ -25,6 +25,7 @@ import {
   Announcement,
   AvailabilitySlot,
   ClassGroup,
+  ClassSchedule,
   Cycle,
   DashboardSummary,
   ExamScore,
@@ -44,10 +45,10 @@ import { Badge, Button, fmtNum, Input, NumberInput, PageHeader, Panel, Select, W
 import { DashboardHome } from './components/DashboardHome'
 import { DateTimePicker } from './components/DateTimePicker'
 
-type Tab = 'dashboard' | 'lessons' | 'students' | 'finance' | 'settings'
-type SubTab = 'lessons' | 'reports' | 'scores' | 'availability' | 'students' | 'packages' | 'links' | 'invoices' | 'fees' | 'settings' | 'teachers' | 'audit'
+type Tab = 'dashboard' | 'students' | 'classes' | 'lessons' | 'finance' | 'settings'
+type SubTab = 'lessons' | 'reports' | 'scores' | 'availability' | 'students' | 'links' | 'invoices' | 'fees' | 'settings' | 'teachers' | 'audit'
 
-const VALID_TABS: Tab[] = ['dashboard', 'lessons', 'students', 'finance', 'settings']
+const VALID_TABS: Tab[] = ['dashboard', 'students', 'classes', 'lessons', 'finance', 'settings']
 
 function defaultSubForTab(tab: Tab): SubTab {
   if (tab === 'finance') return 'invoices'
@@ -59,7 +60,7 @@ function defaultSubForTab(tab: Tab): SubTab {
 function resolveRouteFromPath(): { tab: Tab; sub: SubTab } {
   const seg = window.location.pathname.replace(/^\/+|\/+$/g, '') || window.location.hash.replace('#', '')
   if (seg === 'reports') return { tab: 'lessons', sub: 'reports' }
-  if (seg === 'packages') return { tab: 'students', sub: 'packages' }
+  if (seg === 'packages') return { tab: 'classes', sub: 'lessons' }
   if (seg === 'invoices') return { tab: 'finance', sub: 'invoices' }
   if (seg === 'fees') return { tab: 'finance', sub: 'fees' }
   if (seg === 'teachers') return { tab: 'settings', sub: 'teachers' }
@@ -168,6 +169,15 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [examScores, setExamScores] = useState<ExamScore[]>([])
   const [announceWaStudentId, setAnnounceWaStudentId] = useState('')
+  const [classTabFilter, setClassTabFilter] = useState<'ACTIVE' | 'ARCHIVED'>('ACTIVE')
+  const [newClassDays, setNewClassDays] = useState<number[]>([1, 4])
+  const [addScheduleOpen, setAddScheduleOpen] = useState(false)
+  const [newScheduleDays, setNewScheduleDays] = useState<number[]>([1, 4])
+  const [enrollModal, setEnrollModal] = useState<{ student?: Student; classGroup?: ClassGroup; mode: 'GROUP' | 'PRIVATE' } | null>(null)
+  const [enrollDays, setEnrollDays] = useState<number[]>([1, 4])
+  const [enrollClassId, setEnrollClassId] = useState('')
+  const [stopModal, setStopModal] = useState<{ cycle: Cycle; studentName: string } | null>(null)
+  const [trialOpen, setTrialOpen] = useState(false)
   const [editingStudent, setEditingStudent] = useState<Student | null>(null)
   const [editingTeacher, setEditingTeacher] = useState<User | null>(null)
   const [holidayOpen, setHolidayOpen] = useState(false)
@@ -601,8 +611,9 @@ export default function App() {
 
   const navItems: Array<{ id: Tab; label: string; shortLabel: string; icon: typeof BookOpen; ownerOnly?: boolean; defaultSub?: SubTab }> = [
     { id: 'dashboard', label: 'Beranda', shortLabel: 'Beranda', icon: LayoutDashboard },
+    { id: 'students', label: 'Siswa', shortLabel: 'Siswa', icon: GraduationCap, defaultSub: 'students' },
+    { id: 'classes', label: 'Kelas', shortLabel: 'Kelas', icon: BookOpen },
     { id: 'lessons', label: 'Jadwal & Laporan', shortLabel: 'Jadwal', icon: Calendar, defaultSub: 'lessons' },
-    { id: 'students', label: 'Siswa & Kelas', shortLabel: 'Siswa', icon: GraduationCap, defaultSub: 'students' },
     {
       id: 'finance',
       label: isOwner ? 'Keuangan' : 'Honor Saya',
@@ -667,7 +678,7 @@ export default function App() {
 
   const navigateFromLegacy = (target: 'lessons' | 'invoices' | 'reports' | 'students' | 'fees' | 'packages', create = false) => {
     if (target === 'reports') switchTab('lessons', 'reports')
-    else if (target === 'packages') switchTab('students', 'packages')
+    else if (target === 'packages') switchTab('classes', 'lessons')
     else if (target === 'invoices') switchTab('finance', 'invoices')
     else if (target === 'fees') switchTab('finance', 'fees')
     else switchTab(target)
@@ -1045,7 +1056,13 @@ export default function App() {
               students={students}
               cycles={cycles}
               auditEvents={auditEvents}
+              settings={settings}
+              teachers={teachers}
+              classes={classes}
+              fees={fees}
+              examScores={examScores}
               onNavigate={navigateFromLegacy}
+              onNavigateSettings={() => switchTab('settings', 'settings')}
               onOpenLesson={openLesson}
               onRegisterStudent={() => {
                 setWizardDone(null)
@@ -1553,6 +1570,67 @@ export default function App() {
                       </form>
                     </Panel>
                   )}
+                  {isOwner && (() => {
+                    const unpaidByCycle = new Map<string, { cycleId: string; cycleName: string; studentName: string; teacherId: string; teacherName: string; completed: boolean; total: number; feeIds: string[] }>()
+                    for (const f of fees) {
+                      if (f.payoutId || !f.cycleId) continue
+                      const k = `${f.cycleId}::${f.teacherId}`
+                      const cur = unpaidByCycle.get(k) || {
+                        cycleId: f.cycleId,
+                        cycleName: f.cycleName || 'Siklus',
+                        studentName: f.studentName || '',
+                        teacherId: f.teacherId,
+                        teacherName: f.teacherName || '',
+                        completed: !!f.cycleCompleted,
+                        total: 0,
+                        feeIds: [] as string[],
+                      }
+                      cur.total += f.amount
+                      cur.feeIds.push(f.id)
+                      unpaidByCycle.set(k, cur)
+                    }
+                    const groups = Array.from(unpaidByCycle.values())
+                    if (groups.length === 0) return null
+                    return (
+                      <Panel
+                        title="Rekap Honor per Siklus"
+                        subtitle="Honor terbentuk setelah mengajar dan siap ditransfer per selesai 1 siklus."
+                      >
+                        <div className="divide-y divide-[#EEF2EF]">
+                          {groups.map((g) => (
+                            <div key={`${g.cycleId}-${g.teacherId}`} className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <p className="font-semibold text-[13px] text-[#141c18] flex items-center gap-2">
+                                  <span>{g.teacherName} · {g.studentName}</span>
+                                  <Badge tone={g.completed ? 'brand' : 'warn'}>
+                                    {g.completed ? 'Siklus Selesai' : 'Berjalan'}
+                                  </Badge>
+                                </p>
+                                <p className="text-[#65716c] tabular">
+                                  {g.cycleName} · {fmtNum(g.feeIds.length)} sesi · Total {rp(g.total)}
+                                </p>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant={g.completed ? 'primary' : 'secondary'}
+                                onClick={async () => {
+                                  try {
+                                    const po = await api.createPayout(g.teacherId, `Siklus ${g.cycleName}`, g.feeIds)
+                                    notify(`Honor 1 siklus dibayar: ${rp(po.amount)}`)
+                                    refreshSome(['fees', 'payouts', 'summary', 'audit'])
+                                  } catch (ex: unknown) {
+                                    setErr(errMsg(ex, 'Gagal membayar honor siklus'))
+                                  }
+                                }}
+                              >
+                                Bayar 1 Siklus
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      </Panel>
+                    )
+                  })()}
                   <div className="grid md:grid-cols-2 gap-4">
                     <Panel title="Riwayat Honor">
                       <div className="divide-y divide-[#EEF2EF]">
@@ -1600,9 +1678,8 @@ export default function App() {
             <div className="space-y-4">
               <SubTabBar
                 items={[
-                  { id: 'students', label: 'Siswa & Paket' },
-                  { id: 'packages', label: 'Kelas & Pilihan Paket' },
-                  ...(isOwner ? [{ id: 'links', label: 'Tautan Wali' }] : []),
+                  { id: 'students', label: 'Daftar Siswa' },
+                  ...(isOwner ? [{ id: 'links', label: 'Tautan & Pengumuman Wali' }] : []),
                 ]}
                 active={subTab}
                 onChange={(id) => {
@@ -1626,20 +1703,92 @@ export default function App() {
                       >
                         <Download size={14} /> Ekspor CSV
                       </a>
-                      <Button variant="secondary" onClick={() => { setWizardDone(null); setWizardErr(''); setWizardOpen(true) }}>
-                        Daftar Siswa Cepat
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setShowCreate(false)
+                          setEditingStudent(null)
+                          setTrialOpen((v) => !v)
+                        }}
+                      >
+                        + Siswa Trial
                       </Button>
-                      <Button onClick={() => setShowCreate((v) => !v)}>
-                        <Plus size={15} /> Tambah Siswa / Siklus
+                      <Button
+                        onClick={() => {
+                          setTrialOpen(false)
+                          setEditingStudent(null)
+                          setShowCreate((v) => !v)
+                        }}
+                      >
+                        <Plus size={15} /> Tambah Siswa
                       </Button>
                     </div>
                   )
                 }
               />
 
+              {isOwner && trialOpen && (
+                <Panel title="Daftar Siswa Trial (1x Coba)">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      const form = e.currentTarget
+                      const fd = new FormData(form)
+                      await withBusy('createTrial', async () => {
+                        try {
+                          await api.createTrialStudent({
+                            name: String(fd.get('name')),
+                            level: String(fd.get('level')),
+                            curriculum: String(fd.get('curriculum') || 'NASIONAL'),
+                            guardianName: String(fd.get('guardianName')),
+                            guardianPhone: String(fd.get('guardianPhone')),
+                            teacherId: String(fd.get('teacherId') || ''),
+                            startsAt: String(fd.get('startsAt') || ''),
+                          })
+                          notify('Siswa trial ditambahkan (tanpa tagihan & tanpa kuota)')
+                          form.reset()
+                          setTrialOpen(false)
+                          refreshAll()
+                        } catch (ex: unknown) {
+                          setErr(errMsg(ex, 'Gagal menambah siswa trial'))
+                        }
+                      })
+                    }}
+                    className="grid sm:grid-cols-2 gap-3"
+                  >
+                    <Input name="name" label="Nama Siswa *" required />
+                    <Select name="level" label="Jenjang *" required defaultValue="SD 5">
+                      {['SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum'].map((lv) => (
+                        <option key={lv} value={lv}>{lv}</option>
+                      ))}
+                    </Select>
+                    <Input name="guardianName" label="Nama Wali *" required />
+                    <Input name="guardianPhone" label="No. HP Wali *" type="tel" inputMode="tel" required />
+                    <Select name="teacherId" label="Guru Sesi Coba (opsional)" defaultValue="">
+                      <option value="">Belum dijadwalkan</option>
+                      {teachers
+                        .filter((t) => t.active)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </Select>
+                    <Input name="startsAt" label="Waktu Sesi Coba (WIB, opsional)" type="datetime-local" />
+                    <div className="sm:col-span-2 flex justify-end gap-2">
+                      <Button type="button" variant="secondary" onClick={() => setTrialOpen(false)}>
+                        Batal
+                      </Button>
+                      <Button type="submit" disabled={!!busy.createTrial} loading={!!busy.createTrial}>
+                        Simpan Siswa Trial
+                      </Button>
+                    </div>
+                  </form>
+                </Panel>
+              )}
+
               {isOwner && showCreate && (
-                <div className="grid md:grid-cols-2 gap-4">
-                  <Panel title="Tambah Siswa Baru">
+                <Panel title="Tambah Siswa Baru">
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault()
@@ -1686,140 +1835,6 @@ export default function App() {
                     </form>
                   </Panel>
 
-                  <Panel title="Mulai Paket Belajar">
-                    <form
-                      noValidate
-                      onSubmit={async (e) => {
-                        e.preventDefault()
-                        const form = e.currentTarget
-                        const fd = new FormData(form)
-                        const studentId = String(fd.get('studentId') || '')
-                        const templateId = String(fd.get('templateId') || '')
-                        const price = num(fd, 'price', 0)
-                        const total = num(fd, 'total', 0)
-                        if (!studentId) {
-                          setErr('Pilih siswa dulu untuk paket belajar.')
-                          return
-                        }
-                        if (!templateId && price <= 0) {
-                          setErr('Harga paket harus lebih dari Rp 0 (atau pilih template paket).')
-                          return
-                        }
-                        if (!templateId && (total < 1 || total > 100)) {
-                          setErr('Jumlah pertemuan harus 1–100 (atau pilih template paket).')
-                          return
-                        }
-                        if (templateId && price !== 0 && price <= 0) {
-                          setErr('Harga paket harus lebih dari Rp 0.')
-                          return
-                        }
-                        if (total !== 0 && (total < 1 || total > 100)) {
-                          setErr('Jumlah pertemuan harus 1–100.')
-                          return
-                        }
-                        const feePerSession = optNum(fd, 'feePerSession')
-                        if (!feeValid(feePerSession)) {
-                          setErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
-                          return
-                        }
-                        const cycleBody = {
-                          studentId,
-                          templateId,
-                          name: fd.get('name'),
-                          service: fd.get('service'),
-                          price,
-                          total,
-                          feePerSession,
-                        }
-                        await withBusy('createCycle', async () => {
-                          try {
-                            if (fd.get('autoInvoice') === 'on') {
-                              await api.createCycleWithInvoice({ cycle: cycleBody, dueDate: wibTodayYMD(7) })
-                              notify('Paket & tagihan wali berhasil dibuat')
-                            } else {
-                              await api.createCycle(cycleBody)
-                              notify('Paket belajar dibuat')
-                            }
-                            form.reset()
-                            setCycleTemplateId('')
-                            setCycleService('')
-                            refreshSome(['cycles','invoices','summary','audit'])
-                          } catch (ex: unknown) {
-                            setErr(errMsg(ex, 'Gagal membuat paket'))
-                          }
-                        })
-                      }}
-                      className="space-y-3"
-                    >
-                      <Select name="studentId" label="Siswa" required>
-                        <option value="">Pilih siswa...</option>
-                        {students.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.level})
-                          </option>
-                        ))}
-                      </Select>
-                      <Select
-                        name="templateId"
-                        label="Pilihan Paket (opsional)"
-                        value={cycleTemplateId}
-                        onChange={(e) => setCycleTemplateId(e.target.value)}
-                      >
-                        <option value="">Isi manual atau pilih template...</option>
-                        {packages.filter((p) => p.active).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} — {rp(p.price)} ({fmtNum(p.total)}x)
-                          </option>
-                        ))}
-                      </Select>
-                      <div className="grid grid-cols-2 gap-3">
-                        <Input name="name" label="Nama Paket" placeholder="Matematika 4x" />
-                        <Select
-                          name="service"
-                          label="Layanan"
-                          value={cycleService}
-                          onChange={(e) => setCycleService(e.target.value)}
-                        >
-                          <option value="">Sesuai template</option>
-                          <option value="GROUP">Kelompok</option>
-                          <option value="PRIVATE">Privat</option>
-                        </Select>
-                        <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" />
-                        <NumberInput name="total" label="Pertemuan" placeholder="4" />
-                      </div>
-                      {(() => {
-                        const tpl = packages.find((p) => p.id === cycleTemplateId)
-                        const feeDefault = tpl
-                          ? tpl.feePerSession > 0
-                            ? tpl.feePerSession
-                            : defaultFee(settings, tpl.service)
-                          : defaultFee(settings, cycleService || 'GROUP')
-                        return (
-                          <div className="space-y-1.5">
-                            <NumberInput
-                              key={`cycle-fee-${cycleTemplateId}-${cycleService}`}
-                              name="feePerSession"
-                              label="Honor Guru per Siswa per Sesi (Rp)"
-                              placeholder="75.000"
-                              defaultValue={feeDefault}
-                            />
-                            <p className="text-[11px] text-[#65716c]">
-                              Terisi otomatis dari pilihan paket/pengaturan dan terkunci untuk paket ini; boleh
-                              diubah sebelum disimpan. Kosongkan untuk mengikuti default.
-                            </p>
-                          </div>
-                        )
-                      })()}
-                      {isOwner && (
-                        <label className="flex items-center gap-2 text-xs text-[#4c5751] cursor-pointer">
-                          <input type="checkbox" name="autoInvoice" defaultChecked className="accent-[#316e4d]" />
-                          <span>Sekaligus terbitkan tagihan wali</span>
-                        </label>
-                      )}
-                      <Button type="submit" disabled={!!busy.createCycle} loading={!!busy.createCycle}>{busy.createCycle ? 'Menyimpan…' : 'Simpan Paket'}</Button>
-                    </form>
-                  </Panel>
-                </div>
               )}
 
               {isOwner && editingStudent && (
@@ -1916,6 +1931,7 @@ export default function App() {
                           <td className="py-3.5 px-5">
                             <div className="flex items-center gap-2 font-semibold">
                               <span>{s.name}</span>
+                              {s.isTrial && <Badge tone="warn">Trial</Badge>}
                               {!s.active && <Badge tone="neutral">Nonaktif</Badge>}
                             </div>
                             <div className="text-xs text-[#65716c]">
@@ -1938,13 +1954,25 @@ export default function App() {
                                   return (
                                     <div key={c.id} className="space-y-1">
                                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <span className="font-semibold">{c.name}</span>
+                                        <span className="font-semibold">
+                                          {c.name}
+                                          {c.service === 'PRIVATE' && c.teacherName ? (
+                                            <span className="font-normal text-[#65716c]">
+                                              {' '}— {c.teacherName}
+                                              {c.daysOfWeek && c.daysOfWeek.length > 0
+                                                ? `, ${DAY_CHIPS.filter((d) => c.daysOfWeek?.includes(d.value)).map((d) => d.short).join('+')} ${c.startTime || ''}`
+                                                : ''}
+                                            </span>
+                                          ) : null}
+                                        </span>
                                         <div className="flex items-center gap-1.5">
                                           <span className="text-[#65716c] tabular">
                                             {fmtNum(c.usedSlots)}/{fmtNum(c.total)}
                                           </span>
+                                          {c.status === 'PAUSED' && <Badge tone="warn">Cuti</Badge>}
+                                          {c.status === 'STOPPED' && <Badge tone="neutral">Berhenti</Badge>}
                                           <Badge tone={c.paidAt ? 'brand' : 'warn'}>{cycleStateLabel(c.state)}</Badge>
-                                          {isOwner && !c.paidAt && (
+                                          {isOwner && !c.paidAt && c.status !== 'STOPPED' && (
                                             <button
                                               type="button"
                                               onClick={() => {
@@ -1956,7 +1984,7 @@ export default function App() {
                                               Lunas
                                             </button>
                                           )}
-                                          {isOwner && (
+                                          {isOwner && c.status !== 'STOPPED' && (
                                             <button
                                               type="button"
                                               title={
@@ -1977,6 +2005,49 @@ export default function App() {
                                               }`}
                                             >
                                               Perpanjang
+                                            </button>
+                                          )}
+                                          {isOwner && c.status === 'PAUSED' && (
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                try {
+                                                  await api.updateCycleStatus(c.id, { status: 'ACTIVE' })
+                                                  notify(`Keikutsertaan ${s.name} diaktifkan kembali`)
+                                                  refreshAll()
+                                                } catch (ex: unknown) {
+                                                  setErr(errMsg(ex, 'Gagal mengaktifkan kembali'))
+                                                }
+                                              }}
+                                              className="text-[#316e4d] font-semibold hover:underline cursor-pointer"
+                                            >
+                                              Aktifkan
+                                            </button>
+                                          )}
+                                          {isOwner && c.status !== 'PAUSED' && c.status !== 'STOPPED' && (
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                try {
+                                                  await api.updateCycleStatus(c.id, { status: 'PAUSED' })
+                                                  notify(`${s.name} ditandai Cuti (kuota tidak berkurang)`)
+                                                  refreshAll()
+                                                } catch (ex: unknown) {
+                                                  setErr(errMsg(ex, 'Gagal mengubah status cuti'))
+                                                }
+                                              }}
+                                              className="text-[#B45309] font-semibold hover:underline cursor-pointer"
+                                            >
+                                              Cuti
+                                            </button>
+                                          )}
+                                          {isOwner && c.status !== 'STOPPED' && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setStopModal({ cycle: c, studentName: s.name })}
+                                              className="text-[#B91C1C] font-semibold hover:underline cursor-pointer"
+                                            >
+                                              Berhenti
                                             </button>
                                           )}
                                         </div>
@@ -2001,7 +2072,18 @@ export default function App() {
                           </td>
                           {isOwner && (
                             <td className="py-3.5 px-5 text-right">
-                              <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    const firstCls = classes.find((c) => c.active && !c.archived)
+                                    setEnrollClassId(firstCls?.id || '')
+                                    setEnrollDays([1, 4])
+                                    setEnrollModal({ student: s, mode: 'GROUP' })
+                                  }}
+                                >
+                                  {s.isTrial ? 'Jadi Siswa' : '+ Kelas/Privat'}
+                                </Button>
                                 <Button
                                   size="sm"
                                   variant="secondary"
@@ -2327,386 +2409,406 @@ export default function App() {
                 </div>
               )}
 
-              {subTab === 'packages' && (
-                <div className="space-y-4">
+            </div>
+          )}
+
+          {/* KELAS KELOMPOK (SATU NAMA, BANYAK PILIHAN JAM) */}
+          {tab === 'classes' && (
+            <div className="space-y-4">
               <PageHeader
-                eyebrow="Katalog & Kelompok"
-                title="Kelas & Pilihan Paket"
+                eyebrow="Kelompok Belajar"
+                title="Kelas Kelompok"
+                subtitle="Satu kelas menyimpan paket, kurikulum, dan pilihan jam (Pagi/Siang/Sore). Jadwal & tagihan terbentuk otomatis saat siswa masuk."
                 action={
-                  isOwner && (
-                    <Button onClick={() => setShowCreate((v) => !v)}>
-                      <Plus size={15} /> Tambah Kelas / Paket
-                    </Button>
-                  )
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SubTabBar
+                      items={[
+                        { id: 'ACTIVE', label: 'Aktif' },
+                        { id: 'ARCHIVED', label: 'Arsip' },
+                      ]}
+                      active={classTabFilter}
+                      onChange={(id) => setClassTabFilter(id as typeof classTabFilter)}
+                    />
+                    {isOwner && (
+                      <Button onClick={() => setShowCreate((v) => !v)}>
+                        <Plus size={15} /> Tambah Kelas
+                      </Button>
+                    )}
+                  </div>
                 }
               />
+
               {isOwner && showCreate && (
-                <div className="grid md:grid-cols-2 gap-4">
-                  <Panel title="Tambah Kelas">
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault()
-                        const form = e.currentTarget
-                        const fd = new FormData(form)
-                        await withBusy('createClass', async () => {
+                <Panel title="Tambah Kelas & Pilihan Jam Pertama">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      const form = e.currentTarget
+                      const fd = new FormData(form)
+                      if (newClassDays.length === 0) {
+                        setErr('Pilih minimal satu hari rutin untuk pilihan jam pertama.')
+                        return
+                      }
+                      const teacherId = String(fd.get('teacherId') || '')
+                      if (!teacherId) {
+                        setErr('Pilih guru pengampu untuk pilihan jam pertama.')
+                        return
+                      }
+                      await withBusy('createClass', async () => {
                         try {
                           await api.createClass({
                             name: String(fd.get('name')),
                             subject: String(fd.get('subject')),
-                            service: String(fd.get('service')) as 'GROUP' | 'PRIVATE',
-                            location: String(fd.get('location')),
-                            curriculum: String(fd.get('curriculum') || 'NASIONAL') as 'NASIONAL' | 'INTERNASIONAL',
+                            service: 'GROUP',
+                            location: String(fd.get('location') || '').trim() || 'Bimbel Agape',
+                            curriculum: String(fd.get('curriculum') || 'NASIONAL'),
+                            price: num(fd, 'price'),
+                            totalSessions: num(fd, 'totalSessions', 4),
+                            feePerSession: optNum(fd, 'feePerSession') ?? defaultFee(settings, 'GROUP'),
+                            schedules: [
+                              {
+                                label: String(fd.get('schLabel') || '').trim() || 'Reguler',
+                                teacherId,
+                                daysOfWeek: newClassDays,
+                                startTime: String(fd.get('startTime') || '15:00'),
+                                durationMinutes: num(fd, 'durationMinutes', settings?.durationMinutes ?? 60),
+                                capacity: num(fd, 'capacity', 10),
+                              },
+                            ],
                           })
-                          notify('Kelas ditambahkan')
+                          notify('Kelas & pilihan jam berhasil dibuat')
                           form.reset()
-                          refreshSome(['classes','audit'])
+                          setShowCreate(false)
+                          refreshSome(['classes', 'audit'])
                         } catch (ex: unknown) {
                           setErr(errMsg(ex, 'Gagal menambah kelas'))
                         }
-                        })
-                      }}
-                      className="space-y-3"
-                    >
-                      <Input name="name" label="Nama Kelas" required />
-                      <Input name="subject" label="Mata Pelajaran" required />
-                      <div className="grid grid-cols-2 gap-3">
-                        <Select name="service" label="Layanan" required>
-                          <option value="GROUP">Kelompok</option>
-                          <option value="PRIVATE">Privat</option>
-                        </Select>
-                        <Input name="location" label="Lokasi / Ruang" required />
+                      })
+                    }}
+                    className="grid sm:grid-cols-3 gap-3"
+                  >
+                    <Input name="name" label="Nama Kelas *" required placeholder="Mis. English Grade 5" />
+                    <Input name="subject" label="Mata Pelajaran *" required placeholder="Mis. Bahasa Inggris" />
+                    <Select name="curriculum" label="Kurikulum *" defaultValue="NASIONAL">
+                      <option value="NASIONAL">Nasional</option>
+                      <option value="INTERNASIONAL">Internasional</option>
+                    </Select>
+                    <Input name="location" label="Lokasi / Ruang *" required defaultValue="Bimbel Agape" />
+                    <NumberInput name="price" label="Harga Paket (Rp) *" placeholder="600.000" required />
+                    <NumberInput name="totalSessions" label="Jumlah Pertemuan *" defaultValue={4} required />
+                    <NumberInput
+                      name="feePerSession"
+                      label="Honor Guru / Siswa / Sesi (Rp)"
+                      defaultValue={defaultFee(settings, 'GROUP')}
+                    />
+                    <Input name="schLabel" label="Label Pilihan Jam Pertama *" defaultValue="Sore" required />
+                    <Select name="teacherId" label="Guru Pengampu *" required defaultValue="">
+                      <option value="">Pilih guru...</option>
+                      {teachers
+                        .filter((t) => t.active)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </Select>
+                    <Input name="startTime" label="Jam Mulai *" type="time" defaultValue="15:00" required />
+                    <NumberInput name="durationMinutes" label="Durasi (Menit)" defaultValue={settings?.durationMinutes ?? 60} />
+                    <NumberInput name="capacity" label="Kapasitas Siswa" defaultValue={10} />
+                    <div className="sm:col-span-3 space-y-1.5">
+                      <span className="block text-xs font-medium text-[#59665f]">Hari Rutin *</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {DAY_CHIPS.map((d) => {
+                          const active = newClassDays.includes(d.value)
+                          return (
+                            <button
+                              key={d.value}
+                              type="button"
+                              onClick={() =>
+                                setNewClassDays((prev) =>
+                                  prev.includes(d.value) ? prev.filter((x) => x !== d.value) : [...prev, d.value],
+                                )
+                              }
+                              className={`h-8 px-2.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                active
+                                  ? 'bg-[#316e4d] text-white border-[#316e4d]'
+                                  : 'bg-white border-[#cbd5cf] text-[#4C5751]'
+                              }`}
+                            >
+                              {d.label}
+                            </button>
+                          )
+                        })}
                       </div>
-                      <Select name="curriculum" label="Kurikulum Kelas" defaultValue="NASIONAL">
-                        <option value="NASIONAL">Nasional</option>
-                        <option value="INTERNASIONAL">Internasional</option>
-                      </Select>
-                      <Button type="submit" disabled={!!busy.createClass} loading={!!busy.createClass}>{busy.createClass ? 'Menyimpan…' : 'Simpan Kelas'}</Button>
-                    </form>
-                  </Panel>
-                  <Panel title="Tambah Pilihan Paket">
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault()
-                        const form = e.currentTarget
-                        const fd = new FormData(form)
-                        const price = num(fd, 'price')
-                        const total = num(fd, 'total')
-                        const feePerSession = optNum(fd, 'feePerSession')
-                        if (price <= 0) {
-                          setErr('Harga pilihan paket harus lebih dari Rp 0.')
-                          return
-                        }
-                        if (total < 1 || total > 100) {
-                          setErr('Jumlah pertemuan harus 1–100.')
-                          return
-                        }
-                        if (!feeValid(feePerSession)) {
-                          setErr('Honor guru per siswa per sesi harus antara Rp 0 sampai Rp 10.000.000.')
-                          return
-                        }
-                        await withBusy('createPackage', async () => {
-                        try {
-                          await api.createPackage({
-                            name: String(fd.get('name')),
-                            service: String(fd.get('service')) as 'GROUP' | 'PRIVATE',
-                            price,
-                            total,
-                            feePerSession,
-                          })
-                          notify('Pilihan paket ditambahkan')
-                          form.reset()
-                          refreshSome(['packages','audit'])
-                        } catch (ex: unknown) {
-                          setErr(errMsg(ex, 'Gagal menambah paket'))
-                        }
-                        })
-                      }}
-                      className="space-y-3"
-                    >
-                      <Input name="name" label="Nama Paket" required />
-                      <Select
-                        name="service"
-                        label="Layanan"
-                        required
-                        value={pkgService}
-                        onChange={(e) => setPkgService(e.target.value as 'GROUP' | 'PRIVATE')}
-                      >
-                        <option value="GROUP">Kelompok</option>
-                        <option value="PRIVATE">Privat</option>
-                      </Select>
-                      <div className="grid grid-cols-2 gap-3">
-                        <NumberInput name="price" label="Harga (Rp)" placeholder="600.000" required />
-                        <NumberInput name="total" label="Jumlah Pertemuan" placeholder="4" required />
-                      </div>
-                      <div className="space-y-1.5">
-                        <NumberInput
-                          key={`pkg-fee-${pkgService}`}
-                          name="feePerSession"
-                          label="Honor Guru per Siswa per Sesi (Rp)"
-                          placeholder="75.000"
-                          defaultValue={defaultFee(settings, pkgService)}
-                        />
-                        <p className="text-[11px] text-[#65716c]">
-                          Terisi otomatis dari pengaturan sesuai layanan; boleh diubah khusus untuk paket ini.
-                        </p>
-                      </div>
-                      <Button type="submit" disabled={!!busy.createPackage} loading={!!busy.createPackage}>{busy.createPackage ? 'Menyimpan…' : 'Simpan Paket'}</Button>
-                    </form>
-                  </Panel>
-                </div>
+                    </div>
+                    <div className="sm:col-span-3 flex justify-end gap-2">
+                      <Button type="button" variant="secondary" onClick={() => setShowCreate(false)}>
+                        Batal
+                      </Button>
+                      <Button type="submit" disabled={!!busy.createClass} loading={!!busy.createClass}>
+                        Simpan Kelas
+                      </Button>
+                    </div>
+                  </form>
+                </Panel>
               )}
 
-              <div className="grid md:grid-cols-2 gap-4">
-                <Panel title="Daftar Kelas">
-                  <div className="divide-y divide-[#EEF2EF]">
-                    {classes.map((c) => (
-                      <div key={c.id} className="py-3 first:pt-0 last:pb-0 flex justify-between items-center gap-2">
-                        <div>
-                          <p className="text-[13.5px] font-semibold">{c.name}</p>
-                          <p className="text-xs text-[#65716c]">
-                            {c.subject} · {c.location} · {fmtNum(c.memberCount)} anggota
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <Badge tone={c.curriculum === 'INTERNASIONAL' ? 'warn' : 'neutral'}>
-                            {c.curriculum === 'INTERNASIONAL' ? 'Internasional' : 'Nasional'}
-                          </Badge>
-                          <Badge tone="neutral">{serviceLabel(c.service)}</Badge>
-                          {isOwner && (
-                            <Button size="sm" variant="secondary" onClick={() => openClassMembers(c)}>
-                              Anggota
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Panel>
-                {selectedClass ? (
-                  <Panel
-                    title={`Anggota: ${selectedClass.cls.name}`}
-                    action={
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setSelectedClass(null)
-                          setSelectedMemberIds([])
-                        }}
-                      >
-                        Tutup
-                      </Button>
-                    }
-                  >
-                    <div className="mb-3 space-y-2">
-                      <span className="block text-xs font-medium text-[#59665f]">
-                        Tambah anggota (boleh pilih banyak siswa sekaligus)
-                      </span>
-                      <div className="max-h-36 overflow-y-auto border border-[#cbd5cf] rounded-xl p-2 grid gap-1">
-                        {students
-                          .filter(
-                            (st) =>
-                              st.active &&
-                              !selectedClass.members.some((m) => m.active && m.studentId === st.id),
-                          )
-                          .map((st) => (
-                            <label
-                              key={st.id}
-                              className="flex items-center gap-2 text-[13px] px-2 py-1.5 rounded-lg hover:bg-[#F4F8F5] cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={selectedMemberIds.includes(st.id)}
-                                onChange={(e) =>
-                                  setSelectedMemberIds((prev) =>
-                                    e.target.checked ? [...prev, st.id] : prev.filter((id) => id !== st.id),
-                                  )
-                                }
-                                className="accent-[#316e4d]"
-                              />
-                              <span>
-                                {st.name} <span className="text-[#65716c]">({st.level}{st.curriculum === 'INTERNASIONAL' ? ' · Int.' : ''})</span>
-                              </span>
-                            </label>
-                          ))}
-                        {students.filter(
-                          (st) =>
-                            st.active && !selectedClass.members.some((m) => m.active && m.studentId === st.id),
-                        ).length === 0 && (
-                          <p className="text-xs text-[#65716c] px-2 py-1">
-                            Semua siswa aktif sudah menjadi anggota kelas ini.
-                          </p>
-                        )}
-                      </div>
-                      {selectedMemberIds.some((id) => {
-                        const stu = students.find((x) => x.id === id)
-                        return stu && (stu.curriculum || 'NASIONAL') !== (selectedClass.cls.curriculum || 'NASIONAL')
-                      }) && (
-                        <p className="text-[11px] bg-[#FEF3C7] text-[#92400E] px-2.5 py-1.5 rounded-lg">
-                          Catatan: ada siswa terpilih yang kurikulum sekolahnya berbeda dengan kurikulum kelas ({selectedClass.cls.curriculum === 'INTERNASIONAL' ? 'Internasional' : 'Nasional'}). Tetap bisa dimasukkan bila memang disengaja.
-                        </p>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-[#65716c]">
-                          {selectedMemberIds.length > 0
-                            ? `${fmtNum(selectedMemberIds.length)} siswa terpilih`
-                            : 'Belum ada siswa terpilih'}
-                        </span>
-                        <Button
-                          size="sm"
-                          type="button"
-                          disabled={selectedMemberIds.length === 0 || !!busy.addMembersBulk}
-                          onClick={() =>
-                            withBusy('addMembersBulk', async () => {
-                              try {
-                                const res = await api.addClassMembersBulk(selectedClass.cls.id, selectedMemberIds)
-                                notify(
-                                  res.skipped > 0
-                                    ? `${fmtNum(res.added)} anggota ditambahkan, ${fmtNum(res.skipped)} dilewati (sudah anggota/tidak valid)`
-                                    : `${fmtNum(res.added)} anggota ditambahkan ke kelas`,
-                                )
-                                setSelectedMemberIds([])
-                                openClassMembers(selectedClass.cls)
-                                refreshSome(['classes','audit'])
-                              } catch (ex: unknown) {
-                                setErr(errMsg(ex, 'Gagal menambah anggota kelas'))
-                              }
-                            })
-                          }
-                        >
-                          {busy.addMembersBulk ? 'Menambah…' : 'Tambah Terpilih'}
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="divide-y divide-[#EEF2EF]">
-                      {selectedClass.members.filter((m) => m.active).length === 0 ? (
-                        <p className="text-xs text-[#65716c]">Belum ada anggota aktif di kelas ini.</p>
-                      ) : (
-                        selectedClass.members
-                          .filter((m) => m.active)
-                          .map((m) => (
-                            <div key={m.id} className="py-2 flex items-center justify-between text-xs">
-                              <span className="font-medium">
-                                {m.studentName} <span className="text-[#65716c]">({m.level})</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setConfirmErr('')
-                                  setConfirmAction({
-                                    title: 'Hapus Anggota Kelas?',
-                                    body: `${m.studentName} akan dikeluarkan dari kelas ${selectedClass.cls.name}.`,
-                                    confirmLabel: 'Ya, Hapus',
-                                    danger: true,
-                                    run: async () => {
-                                      await api.removeClassMember(selectedClass.cls.id, m.studentId)
-                                      notify('Anggota dikeluarkan dari kelas')
-                                      openClassMembers(selectedClass.cls)
-                                      refreshSome(['classes','audit'])
-                                    },
-                                  })
-                                }}
-                                className="text-rose-600 hover:underline cursor-pointer"
-                              >
-                                Hapus
-                              </button>
-                            </div>
-                          ))
-                      )}
-                    </div>
-                  </Panel>
-                ) : (
-                <Panel title="Pilihan Paket">
-                  {packages.length === 0 ? (
-                    <p className="text-[13px] text-[#65716c]">Belum ada pilihan paket.</p>
+              <div className="grid lg:grid-cols-12 gap-4 items-start">
+                <Panel
+                  className={selectedClass ? 'lg:col-span-6' : 'lg:col-span-12'}
+                  title={classTabFilter === 'ARCHIVED' ? 'Kelas Terarsip' : 'Daftar Kelas Kelompok'}
+                >
+                  {classes.filter((c) => (classTabFilter === 'ARCHIVED' ? c.archived : !c.archived)).length === 0 ? (
+                    <p className="text-[13px] text-[#65716c]">
+                      {classTabFilter === 'ARCHIVED' ? 'Belum ada kelas terarsip.' : 'Belum ada kelas kelompok.'}
+                    </p>
                   ) : (
                     <div className="divide-y divide-[#EEF2EF]">
-                      {packages.map((p) => (
-                        <div
-                          key={p.id}
-                          className={`py-3 first:pt-0 last:pb-0 flex flex-wrap justify-between items-center gap-2 ${
-                            p.active ? '' : 'opacity-60'
-                          }`}
-                        >
-                          <div>
-                            <p className="text-[13.5px] font-semibold flex flex-wrap items-center gap-1.5">
-                              {p.name}
-                              {!p.active && <Badge tone="neutral">Nonaktif</Badge>}
-                            </p>
-                            <p className="text-xs text-[#65716c]">
-                              {serviceLabel(p.service)} · {fmtNum(p.total)} pertemuan
-                              {!p.active && ' · tidak ditawarkan untuk paket baru'}
-                            </p>
-                            {isOwner && (
-                              <p className="text-xs text-[#65716c] tabular">
-                                {p.feePerSession > 0
-                                  ? `Honor guru ${rp(p.feePerSession)}/siswa/sesi`
-                                  : 'Honor guru belum diatur (Rp 0)'}
+                      {classes
+                        .filter((c) => (classTabFilter === 'ARCHIVED' ? c.archived : !c.archived))
+                        .map((c) => (
+                          <div key={c.id} className="py-3 first:pt-0 last:pb-0 flex justify-between items-center gap-3">
+                            <div>
+                              <p className="text-[13.5px] font-semibold flex flex-wrap items-center gap-2">
+                                <span>{c.name}</span>
+                                <Badge tone={c.curriculum === 'INTERNASIONAL' ? 'warn' : 'neutral'}>
+                                  {c.curriculum === 'INTERNASIONAL' ? 'Internasional' : 'Nasional'}
+                                </Badge>
                               </p>
-                            )}
+                              <p className="text-xs text-[#65716c] tabular">
+                                {c.subject} · {rp(c.price)} ({fmtNum(c.totalSessions)}x) · Honor {rp(c.feePerSession)} · {(c.schedules || []).length} jam · {fmtNum(c.memberCount)} siswa
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setAddScheduleOpen(false)
+                                openClassMembers(c)
+                              }}
+                            >
+                              Detail
+                            </Button>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[13.5px] font-bold tabular text-[#316e4d]">{rp(p.price)}</span>
-                            {isOwner && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={() => {
-                                    setModalErr('')
-                                    setEditingPackage(p)
-                                  }}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant={p.active ? 'danger' : 'secondary'}
-                                  disabled={!!busy[`togglePackage-${p.id}`]} loading={!!busy[`togglePackage-${p.id}`]}
-                                  onClick={() => {
-                                    setConfirmErr('')
-                                    setConfirmAction({
-                                      title: p.active ? 'Nonaktifkan Pilihan Paket?' : 'Aktifkan Pilihan Paket?',
-                                      body: p.active
-                                        ? `Paket "${p.name}" tidak akan ditawarkan lagi untuk paket baru. Paket siswa yang sudah berjalan tidak terpengaruh.`
-                                        : `Paket "${p.name}" akan ditawarkan lagi untuk paket baru.`,
-                                      confirmLabel: p.active ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan',
-                                      danger: p.active,
-                                      run: async () => {
-                                        await api.updatePackage(p.id, {
-                                          name: p.name,
-                                          service: p.service,
-                                          price: p.price,
-                                          total: p.total,
-                                          feePerSession: p.feePerSession,
-                                          active: !p.active,
-                                        })
-                                        notify(
-                                          p.active
-                                            ? `Pilihan paket ${p.name} dinonaktifkan`
-                                            : `Pilihan paket ${p.name} diaktifkan`,
-                                        )
-                                        refreshSome(['packages','audit'])
-                                      },
-                                    })
-                                  }}
-                                >
-                                  {p.active ? 'Nonaktifkan' : 'Aktifkan'}
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                        ))}
                     </div>
                   )}
                 </Panel>
+
+                {selectedClass && (
+                  <Panel
+                    className="lg:col-span-6"
+                    title={selectedClass.cls.name}
+                    subtitle={`${selectedClass.cls.subject} · ${rp(selectedClass.cls.price)} (${fmtNum(selectedClass.cls.totalSessions)}x)`}
+                    action={
+                      <div className="flex flex-wrap gap-1.5">
+                        {isOwner && (
+                          <>
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setEnrollClassId(selectedClass.cls.id)
+                                setEnrollModal({ classGroup: selectedClass.cls, mode: 'GROUP' })
+                              }}
+                            >
+                              + Masukkan Siswa
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setConfirmErr('')
+                                setConfirmAction({
+                                  title: 'Perpanjang Semua Anggota?',
+                                  body: `Semua anggota aktif di kelas "${selectedClass.cls.name}" akan dibuatkan siklus baru, tagihan, dan jadwal otomatis.`,
+                                  confirmLabel: 'Ya, Perpanjang Semua',
+                                  run: async () => {
+                                    const res = await api.renewClassCycles(selectedClass.cls.id)
+                                    notify(`${fmtNum(res.renewed)} anggota kelas diperpanjang`)
+                                    refreshAll()
+                                  },
+                                })
+                              }}
+                            >
+                              Perpanjang Semua
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setSelectedClass(null)
+                            setAddScheduleOpen(false)
+                          }}
+                        >
+                          Tutup
+                        </Button>
+                      </div>
+                    }
+                  >
+                    <div className="space-y-4">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#59665f]">Pilihan Jam</p>
+                          {isOwner && (
+                            <Button size="sm" variant="secondary" onClick={() => setAddScheduleOpen((v) => !v)}>
+                              + Tambah Jam
+                            </Button>
+                          )}
+                        </div>
+
+                        {isOwner && addScheduleOpen && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault()
+                              const fd = new FormData(e.currentTarget)
+                              const teacherId = String(fd.get('teacherId') || '')
+                              if (!teacherId || newScheduleDays.length === 0) {
+                                setErr('Pilih guru dan minimal satu hari rutin.')
+                                return
+                              }
+                              try {
+                                const res = await api.addClassSchedule(selectedClass.cls.id, {
+                                  label: String(fd.get('label') || '').trim() || 'Reguler',
+                                  teacherId,
+                                  daysOfWeek: newScheduleDays,
+                                  startTime: String(fd.get('startTime') || '15:00'),
+                                  durationMinutes: num(fd, 'durationMinutes', 60),
+                                  capacity: num(fd, 'capacity', 10),
+                                })
+                                if (res.warnings?.length) {
+                                  notify(res.warnings[0])
+                                } else {
+                                  notify('Pilihan jam ditambahkan')
+                                }
+                                setAddScheduleOpen(false)
+                                refreshSome(['classes', 'audit'])
+                              } catch (ex: unknown) {
+                                setErr(errMsg(ex, 'Gagal menambah pilihan jam'))
+                              }
+                            }}
+                            className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E3E8E5] grid sm:grid-cols-2 gap-2.5"
+                          >
+                            <Input name="label" label="Label Jam *" required placeholder="Mis. Pagi / Sore" />
+                            <Select name="teacherId" label="Guru *" required defaultValue="">
+                              <option value="">Pilih guru...</option>
+                              {teachers
+                                .filter((t) => t.active)
+                                .map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                            </Select>
+                            <Input name="startTime" label="Jam Mulai *" type="time" defaultValue="16:00" required />
+                            <NumberInput name="capacity" label="Kapasitas" defaultValue={10} />
+                            <div className="sm:col-span-2 flex flex-wrap gap-1">
+                              {DAY_CHIPS.map((d) => {
+                                const active = newScheduleDays.includes(d.value)
+                                return (
+                                  <button
+                                    key={d.value}
+                                    type="button"
+                                    onClick={() =>
+                                      setNewScheduleDays((prev) =>
+                                        prev.includes(d.value) ? prev.filter((x) => x !== d.value) : [...prev, d.value],
+                                      )
+                                    }
+                                    className={`h-7 px-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                      active ? 'bg-[#316e4d] text-white border-[#316e4d]' : 'bg-white border-[#cbd5cf] text-[#4C5751]'
+                                    }`}
+                                  >
+                                    {d.short}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            <div className="sm:col-span-2 flex justify-end gap-2">
+                              <Button type="button" size="sm" variant="secondary" onClick={() => setAddScheduleOpen(false)}>
+                                Batal
+                              </Button>
+                              <Button type="submit" size="sm">Simpan Jam</Button>
+                            </div>
+                          </form>
+                        )}
+
+                        {((classes.find((x) => x.id === selectedClass.cls.id)?.schedules) || []).length === 0 ? (
+                          <p className="text-xs text-[#65716c]">Belum ada pilihan jam. Tambahkan pilihan jam dulu.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {((classes.find((x) => x.id === selectedClass.cls.id)?.schedules) || []).map((sch: ClassSchedule) => (
+                              <div key={sch.id} className="p-2.5 rounded-xl bg-[#F8FAF9] border border-[#E3E8E5] flex items-center justify-between gap-2 text-xs">
+                                <div>
+                                  <p className="font-semibold text-[#141c18]">
+                                    {sch.label} · {sch.teacherName}
+                                  </p>
+                                  <p className="text-[#65716c] tabular">
+                                    {DAY_CHIPS.filter((d) => sch.daysOfWeek.includes(d.value)).map((d) => d.short).join('+')} {sch.startTime} ({sch.durationMinutes}m) · {fmtNum(sch.memberCount)}/{fmtNum(sch.capacity)} siswa
+                                  </p>
+                                </div>
+                                {isOwner && (
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    onClick={async () => {
+                                      try {
+                                        await api.deleteClassSchedule(selectedClass.cls.id, sch.id)
+                                        notify('Pilihan jam dihapus')
+                                        refreshSome(['classes', 'audit'])
+                                      } catch (ex: unknown) {
+                                        setErr(errMsg(ex, 'Gagal menghapus pilihan jam'))
+                                      }
+                                    }}
+                                  >
+                                    Hapus
+                                  </Button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-2 border-t border-[#EEF2EF] pt-3">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#59665f]">Anggota Aktif</p>
+                        {selectedClass.members.filter((m) => m.active).length === 0 ? (
+                          <p className="text-xs text-[#65716c]">Belum ada anggota aktif di kelas ini.</p>
+                        ) : (
+                          <div className="divide-y divide-[#EEF2EF]">
+                            {selectedClass.members
+                              .filter((m) => m.active)
+                              .map((m) => (
+                                <div key={m.id} className="py-2 flex items-center justify-between text-xs">
+                                  <span className="font-semibold">
+                                    {m.studentName} <span className="font-normal text-[#65716c]">({m.level})</span>
+                                  </span>
+                                  {isOwner && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await api.removeClassMember(selectedClass.cls.id, m.studentId)
+                                        notify('Anggota dikeluarkan dari kelas')
+                                        openClassMembers(selectedClass.cls)
+                                        refreshSome(['classes', 'audit'])
+                                      }}
+                                      className="text-[#B91C1C] font-semibold hover:underline cursor-pointer"
+                                    >
+                                      Keluarkan
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </Panel>
                 )}
               </div>
-                </div>
-              )}
             </div>
           )}
+
 
           {/* JADWAL & LAPORAN */}
           {tab === 'lessons' && (
@@ -5021,6 +5123,240 @@ export default function App() {
       )}
 
       {/* Konfirmasi aksi destruktif/finansial */}
+      {enrollModal && (
+        <div className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white rounded-2xl border border-[#E3E8E5] p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-bold text-[#141c18]">
+                {enrollModal.mode === 'GROUP' ? 'Daftarkan ke Kelas Kelompok' : 'Daftarkan Les Privat'}
+              </h2>
+              <button type="button" onClick={() => setEnrollModal(null)} className="text-xs text-[#65716c] hover:underline cursor-pointer">
+                Tutup
+              </button>
+            </div>
+          <div className="mb-3 flex gap-2">
+            <Button
+              size="sm"
+              type="button"
+              variant={enrollModal.mode === 'GROUP' ? 'primary' : 'secondary'}
+              onClick={() => setEnrollModal((m) => (m ? { ...m, mode: 'GROUP' } : null))}
+            >
+              Kelas Kelompok
+            </Button>
+            <Button
+              size="sm"
+              type="button"
+              variant={enrollModal.mode === 'PRIVATE' ? 'primary' : 'secondary'}
+              onClick={() => setEnrollModal((m) => (m ? { ...m, mode: 'PRIVATE' } : null))}
+            >
+              Les Privat
+            </Button>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const fd = new FormData(e.currentTarget)
+              const studentId = String(fd.get('studentId') || enrollModal.student?.id || '')
+              if (!studentId) {
+                setErr('Pilih siswa terlebih dahulu.')
+                return
+              }
+              await withBusy('enrollStudent', async () => {
+                try {
+                  if (enrollModal.mode === 'GROUP') {
+                    const clsId = String(fd.get('classId') || enrollClassId)
+                    const schId = String(fd.get('scheduleId') || '')
+                    const res = await api.enrollStudent({
+                      studentId,
+                      classId: clsId,
+                      scheduleId: schId,
+                      startDate: String(fd.get('startDate') || ''),
+                      discount: num(fd, 'discount'),
+                      discountNote: String(fd.get('discountNote') || '').trim(),
+                    })
+                    notify(
+                      `${res.lessonsCreated > 0 ? `${fmtNum(res.lessonsCreated)} jadwal dibuat & ` : ''}siswa terdaftar${res.warnings?.length ? ` (${res.warnings[0]})` : ''}`,
+                    )
+                  } else {
+                    const teacherId = String(fd.get('teacherId') || '')
+                    if (!teacherId || enrollDays.length === 0) {
+                      setErr('Pilih guru dan minimal satu hari rutin.')
+                      return
+                    }
+                    const res = await api.enrollStudent({
+                      studentId,
+                      teacherId,
+                      name: String(fd.get('name') || '').trim(),
+                      price: num(fd, 'price'),
+                      total: num(fd, 'total', 4),
+                      feePerSession: optNum(fd, 'feePerSession') ?? defaultFee(settings, 'PRIVATE'),
+                      daysOfWeek: enrollDays,
+                      startTime: String(fd.get('startTime') || '15:00'),
+                      durationMinutes: num(fd, 'durationMinutes', settings?.durationMinutes ?? 60),
+                      startDate: String(fd.get('startDate') || ''),
+                      discount: num(fd, 'discount'),
+                      discountNote: String(fd.get('discountNote') || '').trim(),
+                    })
+                    notify(`Privat terdaftar & ${fmtNum(res.lessonsCreated)} jadwal dibuat`)
+                  }
+                  setEnrollModal(null)
+                  refreshAll()
+                } catch (ex: unknown) {
+                  setErr(errMsg(ex, 'Gagal mendaftarkan keikutsertaan'))
+                }
+              })
+            }}
+            className="space-y-3"
+          >
+            <Select name="studentId" label="Siswa *" required defaultValue={enrollModal.student?.id || ''}>
+              <option value="">Pilih siswa...</option>
+              {students
+                .filter((s) => s.active)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.level})
+                  </option>
+                ))}
+            </Select>
+
+            {enrollModal.mode === 'GROUP' ? (
+              <>
+                <Select
+                  name="classId"
+                  label="Kelas Kelompok *"
+                  required
+                  value={enrollClassId}
+                  onChange={(e) => setEnrollClassId(e.target.value)}
+                >
+                  <option value="">Pilih kelas...</option>
+                  {classes
+                    .filter((c) => c.active)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} — {rp(c.price)} ({fmtNum(c.totalSessions)}x)
+                      </option>
+                    ))}
+                </Select>
+                <Select name="scheduleId" label="Pilihan Jam *" required>
+                  <option value="">Pilih jam...</option>
+                  {((classes.find((c) => c.id === enrollClassId)?.schedules) || []).map((sch) => (
+                    <option key={sch.id} value={sch.id}>
+                      {sch.label} · {sch.teacherName} ({DAY_CHIPS.filter((d) => sch.daysOfWeek.includes(d.value)).map((d) => d.short).join('+')} {sch.startTime}) · {fmtNum(sch.memberCount)}/{fmtNum(sch.capacity)}
+                    </option>
+                  ))}
+                </Select>
+              </>
+            ) : (
+              <>
+                <Input name="name" label="Mata Pelajaran / Nama Privat *" required placeholder="Mis. Privat Matematika" />
+                <Select name="teacherId" label="Guru Pengampu *" required defaultValue="">
+                  <option value="">Pilih guru...</option>
+                  {teachers
+                    .filter((t) => t.active)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </Select>
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberInput name="price" label="Harga Paket (Rp) *" required placeholder="800.000" />
+                  <NumberInput name="total" label="Jumlah Pertemuan *" required defaultValue={4} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberInput name="feePerSession" label="Honor Guru / Sesi (Rp)" defaultValue={defaultFee(settings, 'PRIVATE')} />
+                  <Input name="startTime" label="Jam Mulai *" type="time" defaultValue="16:00" required />
+                </div>
+                <div className="space-y-1">
+                  <span className="block text-xs font-medium text-[#59665f]">Hari Rutin *</span>
+                  <div className="flex flex-wrap gap-1">
+                    {DAY_CHIPS.map((d) => {
+                      const active = enrollDays.includes(d.value)
+                      return (
+                        <button
+                          key={d.value}
+                          type="button"
+                          onClick={() =>
+                            setEnrollDays((prev) =>
+                              prev.includes(d.value) ? prev.filter((x) => x !== d.value) : [...prev, d.value],
+                            )
+                          }
+                          className={`h-7 px-2 rounded-lg text-xs font-semibold border cursor-pointer ${
+                            active ? 'bg-[#316e4d] text-white border-[#316e4d]' : 'bg-white border-[#cbd5cf] text-[#4C5751]'
+                          }`}
+                        >
+                          {d.short}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <NumberInput name="discount" label="Diskon (Rp, opsional)" placeholder="0" />
+              <Input name="discountNote" label="Catatan Diskon" placeholder="Kakak-beradik" />
+            </div>
+            <Input name="startDate" label="Mulai Tanggal (WIB)" type="date" defaultValue={wibTodayYMD(1)} />
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="secondary" onClick={() => setEnrollModal(null)}>
+                Batal
+              </Button>
+              <Button type="submit" disabled={!!busy.enrollStudent} loading={!!busy.enrollStudent}>
+                Daftarkan &amp; Buat Jadwal
+              </Button>
+            </div>
+          </form>
+          </div>
+        </div>
+      )}
+
+      {stopModal && (
+        <div className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-white rounded-2xl border border-[#E3E8E5] p-5 shadow-xl space-y-3">
+            <h2 className="text-[16px] font-bold text-[#141c18]">Berhenti: {stopModal.studentName}</h2>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const fd = new FormData(e.currentTarget)
+              const quotaAction = String(fd.get('quotaAction') || 'FREEZE') as 'FORFEIT' | 'FREEZE' | 'REFUND'
+              try {
+                const res = await api.updateCycleStatus(stopModal.cycle.id, { status: 'STOPPED', quotaAction })
+                const refundMsg = res.refundAmount > 0 ? ` · Refund prorata ${rp(res.refundAmount)}` : ''
+                const archMsg = res.classArchived ? ' · Kelas diarsipkan otomatis' : ''
+                notify(`Keikutsertaan dihentikan${refundMsg}${archMsg}`)
+                setStopModal(null)
+                refreshAll()
+              } catch (ex: unknown) {
+                setErr(errMsg(ex, 'Gagal menghentikan keikutsertaan'))
+              }
+            }}
+            className="space-y-4"
+          >
+            <p className="text-xs text-[#65716c]">
+              Paket: <b>{stopModal.cycle.name}</b> · Sisa kuota:{' '}
+              <b>{fmtNum(Math.max(0, stopModal.cycle.total - stopModal.cycle.usedSlots))} pertemuan</b>. Siswa akan otomatis dikeluarkan dari sesi mendatang.
+            </p>
+            <Select name="quotaAction" label="Perlakuan Sisa Kuota" defaultValue="FREEZE">
+              <option value="FREEZE">Bekukan (dapat dipakai lagi bila kembali)</option>
+              <option value="FORFEIT">Hanguskan sisa kuota</option>
+              <option value="REFUND">Refund prorata</option>
+            </Select>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setStopModal(null)}>
+                Batal
+              </Button>
+              <Button type="submit" variant="danger">
+                Konfirmasi Berhenti
+              </Button>
+            </div>
+          </form>
+          </div>
+        </div>
+      )}
+
       {confirmAction && (
         <div className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-white rounded-2xl border border-[#E3E8E5] p-5 shadow-xl space-y-3">

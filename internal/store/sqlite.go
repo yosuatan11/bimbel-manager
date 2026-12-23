@@ -359,6 +359,22 @@ CREATE TABLE IF NOT EXISTS exam_scores (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_exam_scores_student ON exam_scores(student_id, exam_date DESC);
+
+CREATE TABLE IF NOT EXISTS class_schedules (
+	id TEXT PRIMARY KEY,
+	class_id TEXT NOT NULL REFERENCES class_groups(id) ON DELETE CASCADE,
+	label TEXT NOT NULL,
+	teacher_id TEXT NOT NULL REFERENCES users(id),
+	days_of_week TEXT NOT NULL,
+	start_time TEXT NOT NULL,
+	duration_minutes INTEGER NOT NULL DEFAULT 60,
+	capacity INTEGER NOT NULL DEFAULT 10,
+	price_override INTEGER,
+	fee_override INTEGER,
+	active INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_class_schedules_class ON class_schedules(class_id);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("exec schema: %w", err)
@@ -377,6 +393,24 @@ CREATE INDEX IF NOT EXISTS idx_exam_scores_student ON exam_scores(student_id, ex
 	_, _ = s.db.Exec(`ALTER TABLE invoices ADD COLUMN proof_uploaded_at TEXT`)
 	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN curriculum TEXT NOT NULL DEFAULT 'NASIONAL'`)
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN curriculum TEXT NOT NULL DEFAULT 'NASIONAL'`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN price INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN total_sessions INTEGER NOT NULL DEFAULT 4`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN fee_per_session INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE memberships ADD COLUMN schedule_id TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE memberships ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'`)
+	_, _ = s.db.Exec(`ALTER TABLE memberships ADD COLUMN stop_quota_action TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE memberships ADD COLUMN stopped_at TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN class_id TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN schedule_id TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN teacher_id TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN days_of_week TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN start_time TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'`)
+	_, _ = s.db.Exec(`ALTER TABLE lessons ADD COLUMN schedule_id TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN is_trial INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN discount INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN discount_note TEXT NOT NULL DEFAULT ''`)
 	// Permanent parent links: version column (idempotent migration).
 	{
 		rows, err := s.db.Query(`PRAGMA table_info(parent_links)`)

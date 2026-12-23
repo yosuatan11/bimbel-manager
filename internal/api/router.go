@@ -69,6 +69,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/students", h.listStudents)
 			r.Get("/students/{id}", h.getStudentDetail)
 			r.With(h.requireOwner).Post("/students", h.createStudent)
+			r.With(h.requireOwner).Post("/students/trial", h.createTrialStudent)
 			r.With(h.requireOwner).Put("/students/{id}", h.updateStudent)
 			r.Get("/cycles", h.listCycles)
 			r.With(h.requireOwner).Post("/cycles", h.createCycle)
@@ -76,10 +77,15 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Post("/wizard/register", h.wizardRegister)
 			r.With(h.requireOwner).Post("/cycles/{id}/pay", h.markCyclePaid)
 			r.With(h.requireOwner).Post("/cycles/{id}/renew", h.renewCycle)
+			r.With(h.requireOwner).Post("/cycles/{id}/status", h.updateCycleStatus)
+			r.With(h.requireOwner).Post("/enrollments", h.enrollStudent)
 
 			// Classes & Packages
 			r.Get("/classes", h.listClasses)
 			r.With(h.requireOwner).Post("/classes", h.createClass)
+			r.With(h.requireOwner).Post("/classes/{id}/schedules", h.addClassSchedule)
+			r.With(h.requireOwner).Delete("/classes/{id}/schedules/{scheduleId}", h.deleteClassSchedule)
+			r.With(h.requireOwner).Post("/classes/{id}/renew-all", h.renewClassCycles)
 			r.Get("/classes/{id}/members", h.listClassMembers)
 			r.With(h.requireOwner).Post("/classes/{id}/members", h.addClassMember)
 			r.With(h.requireOwner).Post("/classes/{id}/members/bulk", h.addClassMembersBulk)

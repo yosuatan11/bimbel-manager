@@ -130,7 +130,7 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Student, error) {
 	query := `
 		SELECT st.id, st.name, st.level, st.school, st.guardian_name, st.guardian_phone,
-		       st.address, st.notes, st.curriculum, st.active, st.created_at,
+		       st.address, st.notes, st.curriculum, st.is_trial, st.active, st.created_at,
 		       (SELECT COUNT(*) FROM cycles c WHERE c.student_id = st.id) AS active_cycles
 		FROM students st
 	`
@@ -156,11 +156,12 @@ func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Stu
 	var out []Student
 	for rows.Next() {
 		var st Student
-		var activeInt int
+		var trialInt, activeInt int
 		if err := rows.Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
-			&st.Address, &st.Notes, &st.Curriculum, &activeInt, &st.CreatedAt, &st.ActiveCycles); err != nil {
+			&st.Address, &st.Notes, &st.Curriculum, &trialInt, &activeInt, &st.CreatedAt, &st.ActiveCycles); err != nil {
 			return nil, err
 		}
+		st.IsTrial = trialInt == 1
 		st.Active = activeInt == 1
 		if teacherID != "" {
 			st.Address = ""
@@ -181,6 +182,7 @@ type StudentInput struct {
 	Address       string `json:"address"`
 	Notes         string `json:"notes"`
 	Curriculum    string `json:"curriculum"`
+	IsTrial       bool   `json:"isTrial"`
 	Active        *bool  `json:"active"`
 }
 
@@ -219,11 +221,15 @@ func createStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in Student
 	id := newID()
 	now := nowUTC()
 	cur := normalizeCurriculum(in.Curriculum)
+	trialInt := 0
+	if in.IsTrial {
+		trialInt = 1
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO students (id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, active, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+		INSERT INTO students (id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, is_trial, active, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
 	`, id, in.Name, in.Level, strings.TrimSpace(in.School), in.GuardianName, in.GuardianPhone,
-		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), cur, now); err != nil {
+		strings.TrimSpace(in.Address), strings.TrimSpace(in.Notes), cur, trialInt, now); err != nil {
 		return Student{}, err
 	}
 	if err := logAudit(tx, actorID, "CREATE_STUDENT", id, "Menambah siswa "+in.Name); err != nil {
@@ -233,7 +239,7 @@ func createStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in Student
 		ID: id, Name: in.Name, Level: in.Level, School: strings.TrimSpace(in.School),
 		GuardianName: in.GuardianName, GuardianPhone: in.GuardianPhone,
 		Address: strings.TrimSpace(in.Address), Notes: strings.TrimSpace(in.Notes),
-		Curriculum: cur, Active: true, CreatedAt: now,
+		Curriculum: cur, IsTrial: in.IsTrial, Active: true, CreatedAt: now,
 	}, nil
 }
 
@@ -313,18 +319,19 @@ func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentI
 
 func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID string) (StudentDetail, error) {
 	var st Student
-	var activeInt int
+	var trialInt, activeInt int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, active, created_at
+		SELECT id, name, level, school, guardian_name, guardian_phone, address, notes, curriculum, is_trial, active, created_at
 		FROM students WHERE id = ?
 	`, studentID).Scan(&st.ID, &st.Name, &st.Level, &st.School, &st.GuardianName, &st.GuardianPhone,
-		&st.Address, &st.Notes, &st.Curriculum, &activeInt, &st.CreatedAt)
+		&st.Address, &st.Notes, &st.Curriculum, &trialInt, &activeInt, &st.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return StudentDetail{}, domain.NewBusinessError("Siswa tidak ditemukan.")
 	}
 	if err != nil {
 		return StudentDetail{}, err
 	}
+	st.IsTrial = trialInt == 1
 	st.Active = activeInt == 1
 
 	cycles, err := s.listCyclesInternal(ctx, studentID, "")
@@ -382,35 +389,78 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 
 func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.curriculum, cg.active,
+		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.curriculum,
+		       cg.price, cg.total_sessions, cg.fee_per_session, cg.archived, cg.active,
 		       (SELECT COUNT(*) FROM memberships m WHERE m.class_id = cg.id AND m.active = 1) AS member_count
 		FROM class_groups cg
-		ORDER BY cg.active DESC, cg.name ASC
+		ORDER BY cg.archived ASC, cg.active DESC, cg.name ASC
 	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ClassGroup
+	out := []ClassGroup{}
+	byID := map[string]int{}
 	for rows.Next() {
 		var c ClassGroup
-		var activeInt int
-		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &c.Curriculum, &activeInt, &c.MemberCount); err != nil {
+		var archInt, activeInt int
+		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &c.Curriculum,
+			&c.Price, &c.TotalSessions, &c.FeePerSession, &archInt, &activeInt, &c.MemberCount); err != nil {
 			return nil, err
 		}
+		c.Archived = archInt == 1
 		c.Active = activeInt == 1
+		c.Schedules = []ClassSchedule{}
+		byID[c.ID] = len(out)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	sRows, err := s.db.QueryContext(ctx, `
+		SELECT cs.id, cs.class_id, cs.label, cs.teacher_id, COALESCE(u.name, ''),
+		       cs.days_of_week, cs.start_time, cs.duration_minutes, cs.capacity,
+		       cs.price_override, cs.fee_override, cs.active,
+		       (SELECT COUNT(*) FROM memberships m WHERE m.schedule_id = cs.id AND m.active = 1) AS member_count
+		FROM class_schedules cs
+		LEFT JOIN users u ON u.id = cs.teacher_id
+		WHERE cs.active = 1
+		ORDER BY cs.start_time ASC, cs.label ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer sRows.Close()
+	for sRows.Next() {
+		var sch ClassSchedule
+		var daysCSV string
+		var actInt int
+		if err := sRows.Scan(&sch.ID, &sch.ClassID, &sch.Label, &sch.TeacherID, &sch.TeacherName,
+			&daysCSV, &sch.StartTime, &sch.DurationMinutes, &sch.Capacity,
+			&sch.PriceOverride, &sch.FeeOverride, &actInt, &sch.MemberCount); err != nil {
+			return nil, err
+		}
+		sch.Active = actInt == 1
+		sch.DaysOfWeek = parseDaysCSV(daysCSV)
+		if idx, ok := byID[sch.ClassID]; ok {
+			out[idx].Schedules = append(out[idx].Schedules, sch)
+		}
+	}
+	return out, sRows.Err()
 }
 
 type ClassInput struct {
-	Name       string `json:"name"`
-	Subject    string `json:"subject"`
-	Service    string `json:"service"`
-	Location   string `json:"location"`
-	Curriculum string `json:"curriculum"`
-	Active     *bool  `json:"active"`
+	Name          string                     `json:"name"`
+	Subject       string                     `json:"subject"`
+	Service       string                     `json:"service"`
+	Location      string                     `json:"location"`
+	Curriculum    string                     `json:"curriculum"`
+	Price         int                        `json:"price"`
+	TotalSessions int                        `json:"totalSessions"`
+	FeePerSession int                        `json:"feePerSession"`
+	Schedules     []CreateClassScheduleInput `json:"schedules"`
+	Active        *bool                      `json:"active"`
 }
 
 func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassInput) (ClassGroup, error) {
@@ -420,8 +470,20 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	if in.Name == "" || in.Subject == "" || in.Location == "" {
 		return ClassGroup{}, domain.NewBusinessError("Nama kelas, mata pelajaran, dan lokasi wajib diisi.")
 	}
+	if in.Service == "" {
+		in.Service = "GROUP"
+	}
 	if in.Service != "GROUP" && in.Service != "PRIVATE" {
 		return ClassGroup{}, domain.NewBusinessError("Layanan harus GROUP atau PRIVATE.")
+	}
+	if in.TotalSessions == 0 {
+		in.TotalSessions = 4
+	}
+	if in.TotalSessions < 1 || in.TotalSessions > 100 {
+		return ClassGroup{}, domain.NewBusinessError("Jumlah pertemuan harus antara 1 sampai 100.")
+	}
+	if in.Price < 0 || in.FeePerSession < 0 {
+		return ClassGroup{}, domain.NewBusinessError("Harga dan honor tidak boleh negatif.")
 	}
 	tx, err := s.beginTx(ctx)
 	if err != nil {
@@ -429,13 +491,25 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+		return ClassGroup{}, err
+	}
+
 	id := newID()
 	cur := normalizeCurriculum(in.Curriculum)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO class_groups (id, name, subject, service, location, curriculum, active)
-		VALUES (?, ?, ?, ?, ?, ?, 1)
-	`, id, in.Name, in.Subject, in.Service, in.Location, cur); err != nil {
+		INSERT INTO class_groups (id, name, subject, service, location, curriculum, price, total_sessions, fee_per_session, archived, active)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+	`, id, in.Name, in.Subject, in.Service, in.Location, cur, in.Price, in.TotalSessions, in.FeePerSession); err != nil {
 		return ClassGroup{}, err
+	}
+	schedules := []ClassSchedule{}
+	for _, sc := range in.Schedules {
+		createdSch, _, err := createClassScheduleTx(ctx, tx, actorID, id, sc)
+		if err != nil {
+			return ClassGroup{}, err
+		}
+		schedules = append(schedules, createdSch)
 	}
 	if err := logAudit(tx, actorID, "CREATE_CLASS", id, "Menambah kelas "+in.Name); err != nil {
 		return ClassGroup{}, err
@@ -443,7 +517,11 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	if err := tx.Commit(); err != nil {
 		return ClassGroup{}, err
 	}
-	return ClassGroup{ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location, Curriculum: cur, Active: true}, nil
+	return ClassGroup{
+		ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location,
+		Curriculum: cur, Price: in.Price, TotalSessions: in.TotalSessions, FeePerSession: in.FeePerSession,
+		Active: true, Schedules: schedules,
+	}, nil
 }
 
 func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID string) ([]Membership, error) {
@@ -459,7 +537,7 @@ func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID 
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.id, m.class_id, m.student_id, st.name, st.level, m.active
+		SELECT m.id, m.class_id, m.schedule_id, m.student_id, st.name, st.level, COALESCE(m.status, 'ACTIVE'), m.active
 		FROM memberships m
 		JOIN students st ON st.id = m.student_id
 		WHERE m.class_id = ?
@@ -473,7 +551,7 @@ func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID 
 	for rows.Next() {
 		var m Membership
 		var activeInt int
-		if err := rows.Scan(&m.ID, &m.ClassID, &m.StudentID, &m.Student, &m.Level, &activeInt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ClassID, &m.ScheduleID, &m.StudentID, &m.Student, &m.Level, &m.Status, &activeInt); err != nil {
 			return nil, err
 		}
 		m.Active = activeInt == 1
@@ -771,9 +849,12 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 		       c.max_makeups, c.min_notice_hours, c.makeup_absence_policy, c.starts_at,
 		       c.paid_at, c.payment_method, c.payment_reference, c.created_at,
 		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NOT NULL) AS used_slots,
-		       (SELECT COUNT(*) FROM makeups m JOIN slots sl ON sl.id = m.slot_id WHERE sl.cycle_id = c.id AND m.status = 'OPEN') AS pending_makeups
+		       (SELECT COUNT(*) FROM makeups m JOIN slots sl ON sl.id = m.slot_id WHERE sl.cycle_id = c.id AND m.status = 'OPEN') AS pending_makeups,
+		       c.class_id, c.schedule_id, c.teacher_id, COALESCE(tu.name, ''), c.days_of_week, c.start_time, COALESCE(c.status, 'ACTIVE'),
+		       COALESCE(c.discount, 0), COALESCE(c.discount_note, '')
 		FROM cycles c
 		JOIN students st ON st.id = c.student_id
+		LEFT JOIN users tu ON tu.id = c.teacher_id
 	`
 	var args []any
 	conds := []string{}
@@ -801,11 +882,19 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 	var out []Cycle
 	for rows.Next() {
 		var c Cycle
+		var daysCSV string
 		if err := rows.Scan(&c.ID, &c.StudentID, &c.StudentName, &c.Name, &c.Service, &c.Price, &c.Total,
 			&c.TeacherPercent, &c.FeePerSession, &c.MaxMakeups, &c.MinNoticeHours, &c.MakeupAbsencePolicy,
 			&c.StartsAt, &c.PaidAt, &c.PaymentMethod, &c.PaymentReference, &c.CreatedAt,
-			&c.UsedSlots, &c.PendingMakeups); err != nil {
+			&c.UsedSlots, &c.PendingMakeups,
+			&c.ClassID, &c.ScheduleID, &c.TeacherID, &c.TeacherName, &daysCSV, &c.StartTime, &c.Status,
+			&c.Discount, &c.DiscountNote); err != nil {
 			return nil, err
+		}
+		c.DaysOfWeek = parseDaysCSV(daysCSV)
+		c.RemainingSlots = c.Total - c.UsedSlots
+		if c.RemainingSlots < 0 {
+			c.RemainingSlots = 0
 		}
 		c.State = domain.CycleState(c.Total, c.UsedSlots, c.PendingMakeups, c.PaidAt != nil)
 		if teacherID != "" {

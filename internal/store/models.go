@@ -46,29 +46,53 @@ type Student struct {
 	Address       string `json:"address"`
 	Notes         string `json:"notes"`
 	Curriculum    string `json:"curriculum"`
+	IsTrial       bool   `json:"isTrial"`
 	Active        bool   `json:"active"`
 	CreatedAt     string `json:"createdAt"`
 	ActiveCycles  int    `json:"activeCycles,omitempty"`
 }
 
+type ClassSchedule struct {
+	ID              string `json:"id"`
+	ClassID         string `json:"classId"`
+	Label           string `json:"label"`
+	TeacherID       string `json:"teacherId"`
+	TeacherName     string `json:"teacherName,omitempty"`
+	DaysOfWeek      []int  `json:"daysOfWeek"`
+	StartTime       string `json:"startTime"`
+	DurationMinutes int    `json:"durationMinutes"`
+	Capacity        int    `json:"capacity"`
+	PriceOverride   *int   `json:"priceOverride,omitempty"`
+	FeeOverride     *int   `json:"feeOverride,omitempty"`
+	Active          bool   `json:"active"`
+	MemberCount     int    `json:"memberCount"`
+}
+
 type ClassGroup struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Subject     string `json:"subject"`
-	Service     string `json:"service"`
-	Location    string `json:"location"`
-	Curriculum  string `json:"curriculum"`
-	Active      bool   `json:"active"`
-	MemberCount int    `json:"memberCount"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Subject       string          `json:"subject"`
+	Service       string          `json:"service"`
+	Location      string          `json:"location"`
+	Curriculum    string          `json:"curriculum"`
+	Price         int             `json:"price"`
+	TotalSessions int             `json:"totalSessions"`
+	FeePerSession int             `json:"feePerSession"`
+	Archived      bool            `json:"archived"`
+	Active        bool            `json:"active"`
+	MemberCount   int             `json:"memberCount"`
+	Schedules     []ClassSchedule `json:"schedules,omitempty"`
 }
 
 type Membership struct {
-	ID        string `json:"id"`
-	ClassID   string `json:"classId"`
-	StudentID string `json:"studentId"`
-	Student   string `json:"studentName,omitempty"`
-	Level     string `json:"level,omitempty"`
-	Active    bool   `json:"active"`
+	ID         string  `json:"id"`
+	ClassID    string  `json:"classId"`
+	ScheduleID *string `json:"scheduleId,omitempty"`
+	StudentID  string  `json:"studentId"`
+	Student    string  `json:"studentName,omitempty"`
+	Level      string  `json:"level,omitempty"`
+	Status     string  `json:"status"`
+	Active     bool    `json:"active"`
 }
 
 type PackageTemplate struct {
@@ -89,6 +113,8 @@ type Cycle struct {
 	Name                string  `json:"name"`
 	Service             string  `json:"service"`
 	Price               int     `json:"price"`
+	Discount            int     `json:"discount"`
+	DiscountNote        string  `json:"discountNote,omitempty"`
 	Total               int     `json:"total"`
 	TeacherPercent      int     `json:"teacherPercent"`
 	FeePerSession       int     `json:"feePerSession"`
@@ -104,6 +130,13 @@ type Cycle struct {
 	RemainingSlots      int     `json:"remainingSlots"`
 	PendingMakeups      int     `json:"pendingMakeups"`
 	State               string  `json:"state"`
+	ClassID             *string `json:"classId,omitempty"`
+	ScheduleID          *string `json:"scheduleId,omitempty"`
+	TeacherID           *string `json:"teacherId,omitempty"`
+	TeacherName         string  `json:"teacherName,omitempty"`
+	DaysOfWeek          []int   `json:"daysOfWeek,omitempty"`
+	StartTime           string  `json:"startTime,omitempty"`
+	Status              string  `json:"status"`
 }
 
 type Slot struct {
@@ -187,6 +220,9 @@ type Fee struct {
 	TeacherName     string  `json:"teacherName,omitempty"`
 	StudentName     string  `json:"studentName,omitempty"`
 	LessonTitle     string  `json:"lessonTitle,omitempty"`
+	CycleID         string  `json:"cycleId,omitempty"`
+	CycleName       string  `json:"cycleName,omitempty"`
+	CycleCompleted  bool    `json:"cycleCompleted"`
 	Amount          int     `json:"amount"`
 	EarnedAt        string  `json:"earnedAt"`
 	PayoutID        *string `json:"payoutId"`

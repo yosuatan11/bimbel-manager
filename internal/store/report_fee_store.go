@@ -368,7 +368,9 @@ func (s *SQLiteStore) CopyClassTopic(ctx context.Context, actorID, lessonID, top
 func (s *SQLiteStore) ListFees(ctx context.Context, teacherID string) ([]Fee, error) {
 	query := `
 		SELECT f.id, f.slot_id, f.participation_id, f.teacher_id, u.name,
-		       st.name, l.title, f.amount, f.earned_at, f.payout_id
+		       st.name, l.title, c.id, c.name,
+		       CASE WHEN (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NULL) = 0 THEN 1 ELSE 0 END,
+		       f.amount, f.earned_at, f.payout_id
 		FROM fees f
 		JOIN users u ON u.id = f.teacher_id
 		JOIN participations p ON p.id = f.participation_id
@@ -393,10 +395,12 @@ func (s *SQLiteStore) ListFees(ctx context.Context, teacherID string) ([]Fee, er
 	var out []Fee
 	for rows.Next() {
 		var f Fee
+		var compInt int
 		if err := rows.Scan(&f.ID, &f.SlotID, &f.ParticipationID, &f.TeacherID, &f.TeacherName,
-			&f.StudentName, &f.LessonTitle, &f.Amount, &f.EarnedAt, &f.PayoutID); err != nil {
+			&f.StudentName, &f.LessonTitle, &f.CycleID, &f.CycleName, &compInt, &f.Amount, &f.EarnedAt, &f.PayoutID); err != nil {
 			return nil, err
 		}
+		f.CycleCompleted = compInt == 1
 		out = append(out, f)
 	}
 	return out, rows.Err()

@@ -350,9 +350,7 @@ Item bertanda "keputusan owner" menunggu aturan dari owner sebelum dibangun.
 
 1. **Siswa trial:** sesi coba 1x tanpa tagihan dan tanpa kuota, lalu satu
    tombol "Jadi Siswa" mengubahnya jadi keikutsertaan resmi.
-2. **Bayar cicilan/sebagian:** pembayaran sebagian tercatat, sisa tagihan
-   terlihat. *Keputusan owner:* boleh ikut sesi setelah bayar sebagian,
-   atau harus lunas penuh dulu.
+2. **Bayar cicilan/sebagian:** **SKIP sementara** (keputusan owner 23 Desember 2026). Pembayaran tetap lunas di awal sebelum absensi.
 3. **Diskon dan kakak-beradik:** diskon per siswa saat masuk kelas/privat,
    tercatat di tagihan agar tidak jadi selisih hitungan.
 4. **Hari libur / kelas diliburkan:** liburkan satu sesi atau rentang
@@ -367,8 +365,7 @@ Item bertanda "keputusan owner" menunggu aturan dari owner sebelum dibangun.
    baru, riwayat tetap tersambung.
 8. **Kelas intensif sementara:** kelas berbatas pertemuan (mis. persiapan
    ujian 6x) yang otomatis selesai dan terarsip saat kuota habis.
-9. **Frekuensi laporan ke wali.** *Keputusan owner:* laporan kelompok per
-   sesi seperti sekarang, atau ringkasan per bulan; privat per sesi.
+9. **Frekuensi laporan ke wali:** **Keputusan final (23 Desember 2026): tetap per sesi** untuk kelompok maupun privat, karena orang tua bisa mengakses portal kapan saja.
 10. **Peran Admin/staf:** peran ketiga selain Owner dan Guru, bisa input
     operasional tanpa melihat keuangan dan honor.
 
@@ -472,3 +469,22 @@ jam 14.04, tes otomatis lulus, produksi 200.
 - Trial, cicilan, diskon kakak-beradik, wali banyak anak, pindah kelas,
   kelas intensif, peran Admin.
 - Aturan satu formulir satu tampilan belum terverifikasi di layar.
+
+### Batch model keikutsertaan (23 Desember 2026 sore)
+
+Terpasang di produksi jam 14.42, tes lulus, produksi 200:
+
+- Menu menjadi Siswa dan Kelas terpisah.
+- Keikutsertaan (enrollment) siswa ke kelas/privat.
+- Pilihan Jam di dalam kelas (tambah/hapus jadwal jam).
+- Siswa trial.
+- Status keikutsertaan (berhenti/cuti).
+- Perpanjang semua anggota kelas sekaligus.
+- Beranda diperbarui.
+
+Keputusan owner tercatat: cicilan SKIP sementara (lunas di awal sebelum
+absensi); laporan ke wali tetap per sesi untuk kelompok dan privat.
+
+Belum: diskon kakak-beradik, wali banyak anak, pindah kelas, kelas
+intensif, peran Admin; privat di halaman Siswa dan satu formulir satu
+tampilan belum terverifikasi di layar.

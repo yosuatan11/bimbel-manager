@@ -14,12 +14,17 @@ import {
 } from 'lucide-react'
 import type {
   AuditEvent,
+  ClassGroup,
   Cycle,
   DashboardSummary,
+  ExamScore,
+  Fee,
   Invoice,
   Lesson,
   Report,
+  Settings,
   Student,
+  User,
 } from '../api'
 import { Badge, Button, fmtNum, Panel, WIB_TZ, wibDateKey, wibTodayYMD } from './ui'
 
@@ -33,7 +38,13 @@ interface DashboardHomeProps {
   students: Student[]
   cycles: Cycle[]
   auditEvents: AuditEvent[]
+  settings?: Settings | null
+  teachers?: User[]
+  classes?: ClassGroup[]
+  fees?: Fee[]
+  examScores?: ExamScore[]
   onNavigate: (tab: 'lessons' | 'invoices' | 'reports' | 'students' | 'fees' | 'packages', create?: boolean) => void
+  onNavigateSettings?: () => void
   onOpenLesson: (id: string) => void
   onRegisterStudent?: () => void
 }
@@ -61,9 +72,16 @@ export function DashboardHome({
   lessons,
   invoices,
   reports,
+  students,
   cycles,
   auditEvents,
+  settings,
+  teachers = [],
+  classes = [],
+  fees = [],
+  examScores = [],
   onNavigate,
+  onNavigateSettings,
   onOpenLesson,
   onRegisterStudent,
 }: DashboardHomeProps) {
@@ -77,6 +95,57 @@ export function DashboardHome({
   const unpaidInvoices = useMemo(() => invoices.filter((i) => i.status === 'UNPAID'), [invoices])
   const paidInvoices = useMemo(() => invoices.filter((i) => i.status === 'PAID'), [invoices])
   const unpaidTotal = useMemo(() => unpaidInvoices.reduce((a, b) => a + b.amount, 0), [unpaidInvoices])
+  const paidIncomeTotal = useMemo(() => paidInvoices.reduce((a, b) => a + b.amount, 0), [paidInvoices])
+  const paidFeesTotal = useMemo(() => fees.filter((f) => f.payoutId).reduce((a, b) => a + b.amount, 0), [fees])
+  const unpaidFeesTotal = useMemo(() => fees.filter((f) => !f.payoutId).reduce((a, b) => a + b.amount, 0), [fees])
+
+  const setupSteps = useMemo(() => {
+    if (!isOwner) return []
+    return [
+      {
+        label: 'Atur honor nominal & No. WhatsApp Admin',
+        done: Boolean(settings && (settings.groupFee > 0 || settings.privateFee > 0) && settings.adminWhatsapp),
+        action: () => onNavigateSettings?.(),
+      },
+      {
+        label: 'Tambahkan minimal 1 guru aktif',
+        done: teachers.some((t) => t.role === 'TEACHER' && t.active),
+        action: () => onNavigateSettings?.(),
+      },
+      {
+        label: 'Buat minimal 1 kelas kelompok aktif',
+        done: classes.some((c) => c.active && !c.archived),
+        action: () => onNavigate('packages'),
+      },
+      {
+        label: 'Daftarkan minimal 1 siswa aktif',
+        done: students.some((s) => s.active),
+        action: () => onNavigate('students'),
+      },
+    ]
+  }, [isOwner, settings, teachers, classes, students, onNavigate, onNavigateSettings])
+
+  const droppingScores = useMemo(() => {
+    if (!isOwner || examScores.length === 0) return []
+    const byKey = new Map<string, ExamScore[]>()
+    for (const sc of examScores) {
+      const k = `${sc.studentId}::${sc.subject.toLowerCase()}`
+      const arr = byKey.get(k) || []
+      arr.push(sc)
+      byKey.set(k, arr)
+    }
+    const alerts: Array<{ studentName: string; subject: string; scores: number[] }> = []
+    byKey.forEach((arr) => {
+      if (arr.length >= 3 && arr[0].score < arr[1].score && arr[1].score < arr[2].score) {
+        alerts.push({
+          studentName: arr[0].studentName || 'Siswa',
+          subject: arr[0].subject,
+          scores: [arr[2].score, arr[1].score, arr[0].score],
+        })
+      }
+    })
+    return alerts
+  }, [isOwner, examScores])
   const pendingReports = useMemo(() => reports.filter((r) => r.status === 'SUBMITTED'), [reports])
   const upcomingLessons = useMemo(
     () =>
@@ -196,6 +265,65 @@ export function DashboardHome({
             )}
           </div>
         </div>
+
+        {/* Checklist Setup Awal (hilang otomatis bila lengkap) */}
+        {isOwner && setupSteps.some((st) => !st.done) && (
+          <Panel title="Setup Awal Bimbel">
+            <div className="grid sm:grid-cols-2 gap-2">
+              {setupSteps.map((st, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={st.action}
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left text-xs cursor-pointer ${
+                    st.done
+                      ? 'bg-[#eaf3ee] border-[#c4decb] text-[#1f5136]'
+                      : 'bg-[#F8FAF9] border-[#E3E8E5] text-[#141c18] hover:border-[#316e4d]'
+                  }`}
+                >
+                  <span className={st.done ? 'line-through opacity-80' : 'font-semibold'}>
+                    {idx + 1}. {st.label}
+                  </span>
+                  <Badge tone={st.done ? 'brand' : 'warn'}>{st.done ? 'Selesai' : 'Atur'}</Badge>
+                </button>
+              ))}
+            </div>
+          </Panel>
+        )}
+
+        {/* Ringkasan Keuangan Owner */}
+        {isOwner && (
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Pemasukan Lunas</p>
+              <p className="text-lg font-bold text-[#316e4d] tabular mt-1">{rp(paidIncomeTotal)}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Honor Sudah Dibayar</p>
+              <p className="text-lg font-bold text-[#141c18] tabular mt-1">{rp(paidFeesTotal)}</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Honor Siap Dibayar</p>
+              <p className="text-lg font-bold text-[#B45309] tabular mt-1">{rp(unpaidFeesTotal)}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Perhatian Nilai Ujian Turun Berturut-turut */}
+        {isOwner && droppingScores.length > 0 && (
+          <Panel title="Perhatian: Nilai Ujian Turun Berturut-turut">
+            <div className="divide-y divide-[#EEF2EF]">
+              {droppingScores.map((d, i) => (
+                <div key={i} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between text-xs">
+                  <span>
+                    <b>{d.studentName}</b> · {d.subject}
+                  </span>
+                  <span className="text-[#B91C1C] font-semibold tabular">{d.scores.join(' → ')}</span>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        )}
 
         {/* Perlu Tindakan: tugas hari ini dengan aksi langsung */}
         <Panel title="Perlu Tindakan">

@@ -43,6 +43,7 @@ export interface Student {
   address: string
   notes: string
   curriculum?: 'NASIONAL' | 'INTERNASIONAL'
+  isTrial?: boolean
   active: boolean
   activeCycles?: number
 }
@@ -54,6 +55,8 @@ export interface Cycle {
   name: string
   service: 'GROUP' | 'PRIVATE'
   price: number
+  discount?: number
+  discountNote?: string
   total: number
   teacherPercent: number
   feePerSession: number
@@ -68,6 +71,29 @@ export interface Cycle {
   remainingSlots?: number
   pendingMakeups: number
   state: string
+  classId?: string | null
+  scheduleId?: string | null
+  teacherId?: string | null
+  teacherName?: string
+  daysOfWeek?: number[]
+  startTime?: string
+  status?: 'ACTIVE' | 'PAUSED' | 'STOPPED'
+}
+
+export interface ClassSchedule {
+  id: string
+  classId: string
+  label: string
+  teacherId: string
+  teacherName?: string
+  daysOfWeek: number[]
+  startTime: string
+  durationMinutes: number
+  capacity: number
+  priceOverride?: number | null
+  feeOverride?: number | null
+  active: boolean
+  memberCount: number
 }
 
 export interface ClassGroup {
@@ -77,8 +103,27 @@ export interface ClassGroup {
   service: 'GROUP' | 'PRIVATE'
   location: string
   curriculum?: 'NASIONAL' | 'INTERNASIONAL'
+  price: number
+  totalSessions: number
+  feePerSession: number
+  archived: boolean
   active: boolean
   memberCount: number
+  schedules?: ClassSchedule[]
+}
+
+export interface EnrollResult {
+  cycle: Cycle
+  invoice?: Invoice
+  lessonsCreated: number
+  warnings?: string[]
+}
+
+export interface CycleStatusResult {
+  status: 'ACTIVE' | 'PAUSED' | 'STOPPED'
+  remainingSlots: number
+  refundAmount: number
+  classArchived: boolean
 }
 
 export interface PackageTemplate {
@@ -86,6 +131,8 @@ export interface PackageTemplate {
   name: string
   service: 'GROUP' | 'PRIVATE'
   price: number
+  discount?: number
+  discountNote?: string
   total: number
   feePerSession: number
   active: boolean
@@ -144,6 +191,9 @@ export interface Fee {
   teacherName?: string
   studentName?: string
   lessonTitle?: string
+  cycleId?: string
+  cycleName?: string
+  cycleCompleted?: boolean
   amount: number
   earnedAt: string
   payoutId: string | null
@@ -283,6 +333,17 @@ export const api = {
     req<{ student: Student; cycles: Cycle[]; makeups: unknown[]; parentLinks: ParentLink[] }>(`/api/students/${id}`),
   createStudent: (body: Partial<Student>) =>
     req<Student>('/api/students', { method: 'POST', body: JSON.stringify(body) }),
+  createTrialStudent: (body: {
+    name: string
+    level: string
+    school?: string
+    curriculum?: string
+    guardianName: string
+    guardianPhone: string
+    teacherId?: string
+    startsAt?: string
+    location?: string
+  }) => req<{ student: Student; lesson?: Lesson }>('/api/students/trial', { method: 'POST', body: JSON.stringify(body) }),
   updateStudent: (id: string, body: Partial<Student>) =>
     req<{ status: string }>(`/api/students/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   cycles: (studentId = '') => req<Cycle[]>(`/api/cycles${studentId ? `?studentId=${studentId}` : ''}`),
@@ -311,9 +372,48 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  updateCycleStatus: (id: string, body: { status: 'ACTIVE' | 'PAUSED' | 'STOPPED'; quotaAction?: 'FORFEIT' | 'FREEZE' | 'REFUND' }) =>
+    req<CycleStatusResult>(`/api/cycles/${id}/status`, { method: 'POST', body: JSON.stringify(body) }),
+  enrollStudent: (body: {
+    studentId: string
+    classId?: string
+    scheduleId?: string
+    teacherId?: string
+    name?: string
+    price?: number
+    total?: number
+    feePerSession?: number
+    daysOfWeek?: number[]
+    startTime?: string
+    durationMinutes?: number
+    location?: string
+    startDate?: string
+    discount?: number
+    discountNote?: string
+    createInvoice?: boolean
+  }) => req<EnrollResult>('/api/enrollments', { method: 'POST', body: JSON.stringify(body) }),
   classes: () => req<ClassGroup[]>('/api/classes'),
-  createClass: (body: Partial<ClassGroup>) =>
+  createClass: (body: Record<string, unknown>) =>
     req<ClassGroup>('/api/classes', { method: 'POST', body: JSON.stringify(body) }),
+  addClassSchedule: (
+    classId: string,
+    body: {
+      label: string
+      teacherId: string
+      daysOfWeek: number[]
+      startTime: string
+      durationMinutes?: number
+      capacity?: number
+    },
+  ) =>
+    req<{ schedule: ClassSchedule; warnings?: string[] }>(`/api/classes/${classId}/schedules`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteClassSchedule: (classId: string, scheduleId: string) =>
+    req(`/api/classes/${classId}/schedules/${scheduleId}`, { method: 'DELETE' }),
+  renewClassCycles: (classId: string) =>
+    req<{ renewed: number }>(`/api/classes/${classId}/renew-all`, { method: 'POST' }),
   classMembers: (classId: string) =>
     req<Array<{ id: string; studentId: string; studentName: string; level: string; active: boolean }>>(
       `/api/classes/${classId}/members`,
