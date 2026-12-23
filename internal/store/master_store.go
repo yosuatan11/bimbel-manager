@@ -289,13 +289,13 @@ type StudentDetail struct {
 }
 
 func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentID string) (StudentDetail, error) {
-	if actor.Role != "OWNER" {
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
 		ok, err := s.teacherTeachesStudent(ctx, actor.ID, studentID)
 		if err != nil {
 			return StudentDetail{}, err
 		}
 		if !ok {
-			return StudentDetail{}, domain.NewForbiddenError("Akses siswa hanya untuk pemilik atau guru pengampu.")
+			return StudentDetail{}, domain.NewForbiddenError("Akses siswa hanya untuk pemilik, admin, atau guru pengampu.")
 		}
 	}
 	detail, err := s.getStudentDetailInternal(ctx, studentID)
@@ -303,10 +303,12 @@ func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentI
 		return StudentDetail{}, err
 	}
 	if actor.Role != "OWNER" {
-		detail.Student.Address = ""
-		detail.Student.Notes = ""
-		detail.Student.GuardianPhone = ""
-		detail.ParentLinks = nil
+		if actor.Role != "ADMIN" {
+			detail.Student.Address = ""
+			detail.Student.Notes = ""
+			detail.Student.GuardianPhone = ""
+			detail.ParentLinks = nil
+		}
 		for i := range detail.Cycles {
 			detail.Cycles[i].PaymentMethod = ""
 			detail.Cycles[i].PaymentReference = ""
@@ -390,7 +392,7 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.curriculum,
-		       cg.price, cg.total_sessions, cg.fee_per_session, cg.archived, cg.active,
+		       cg.price, cg.total_sessions, cg.fee_per_session, COALESCE(cg.is_intensive, 0), cg.archived, cg.active,
 		       (SELECT COUNT(*) FROM memberships m WHERE m.class_id = cg.id AND m.active = 1) AS member_count
 		FROM class_groups cg
 		ORDER BY cg.archived ASC, cg.active DESC, cg.name ASC
@@ -403,11 +405,12 @@ func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 	byID := map[string]int{}
 	for rows.Next() {
 		var c ClassGroup
-		var archInt, activeInt int
+		var intInt, archInt, activeInt int
 		if err := rows.Scan(&c.ID, &c.Name, &c.Subject, &c.Service, &c.Location, &c.Curriculum,
-			&c.Price, &c.TotalSessions, &c.FeePerSession, &archInt, &activeInt, &c.MemberCount); err != nil {
+			&c.Price, &c.TotalSessions, &c.FeePerSession, &intInt, &archInt, &activeInt, &c.MemberCount); err != nil {
 			return nil, err
 		}
+		c.IsIntensive = intInt == 1
 		c.Archived = archInt == 1
 		c.Active = activeInt == 1
 		c.Schedules = []ClassSchedule{}
@@ -459,6 +462,7 @@ type ClassInput struct {
 	Price         int                        `json:"price"`
 	TotalSessions int                        `json:"totalSessions"`
 	FeePerSession int                        `json:"feePerSession"`
+	IsIntensive   bool                       `json:"isIntensive"`
 	Schedules     []CreateClassScheduleInput `json:"schedules"`
 	Active        *bool                      `json:"active"`
 }
@@ -491,16 +495,20 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return ClassGroup{}, err
 	}
 
 	id := newID()
 	cur := normalizeCurriculum(in.Curriculum)
+	intInt := 0
+	if in.IsIntensive {
+		intInt = 1
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO class_groups (id, name, subject, service, location, curriculum, price, total_sessions, fee_per_session, archived, active)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
-	`, id, in.Name, in.Subject, in.Service, in.Location, cur, in.Price, in.TotalSessions, in.FeePerSession); err != nil {
+		INSERT INTO class_groups (id, name, subject, service, location, curriculum, price, total_sessions, fee_per_session, is_intensive, archived, active)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+	`, id, in.Name, in.Subject, in.Service, in.Location, cur, in.Price, in.TotalSessions, in.FeePerSession, intInt); err != nil {
 		return ClassGroup{}, err
 	}
 	schedules := []ClassSchedule{}
@@ -520,7 +528,7 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 	return ClassGroup{
 		ID: id, Name: in.Name, Subject: in.Subject, Service: in.Service, Location: in.Location,
 		Curriculum: cur, Price: in.Price, TotalSessions: in.TotalSessions, FeePerSession: in.FeePerSession,
-		Active: true, Schedules: schedules,
+		IsIntensive: in.IsIntensive, Active: true, Schedules: schedules,
 	}, nil
 }
 
@@ -837,10 +845,22 @@ func (s *SQLiteStore) UpdatePackage(ctx context.Context, actorID, packageID stri
 
 func (s *SQLiteStore) ListCycles(ctx context.Context, actor User, studentID string) ([]Cycle, error) {
 	teacherID := ""
-	if actor.Role != "OWNER" {
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
 		teacherID = actor.ID
 	}
-	return s.listCyclesInternal(ctx, studentID, teacherID)
+	list, err := s.listCyclesInternal(ctx, studentID, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	if actor.Role == "ADMIN" {
+		for i := range list {
+			list[i].PaymentMethod = ""
+			list[i].PaymentReference = ""
+			list[i].TeacherPercent = 0
+			list[i].FeePerSession = 0
+		}
+	}
+	return list, nil
 }
 
 func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacherID string) ([]Cycle, error) {

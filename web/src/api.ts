@@ -2,7 +2,7 @@ export interface User {
   id: string
   name: string
   email: string
-  role: 'OWNER' | 'TEACHER'
+  role: 'OWNER' | 'ADMIN' | 'TEACHER'
   active: boolean
   phone: string
   subjects: string
@@ -106,6 +106,7 @@ export interface ClassGroup {
   price: number
   totalSessions: number
   feePerSession: number
+  isIntensive?: boolean
   archived: boolean
   active: boolean
   memberCount: number
@@ -319,7 +320,7 @@ export const api = {
   updateSettings: (body: Partial<Settings>) =>
     req<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
   users: () => req<User[]>('/api/users'),
-  createTeacher: (body: { name: string; email: string; password: string; phone: string; subjects: string }) =>
+  createTeacher: (body: { name: string; email: string; password: string; phone: string; subjects: string; role?: 'TEACHER' | 'ADMIN' }) =>
     req<User>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
   updateTeacher: (id: string, body: { name: string; phone: string; subjects: string; active: boolean }) =>
     req<{ status: string }>(`/api/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
@@ -374,6 +375,8 @@ export const api = {
     }),
   updateCycleStatus: (id: string, body: { status: 'ACTIVE' | 'PAUSED' | 'STOPPED'; quotaAction?: 'FORFEIT' | 'FREEZE' | 'REFUND' }) =>
     req<CycleStatusResult>(`/api/cycles/${id}/status`, { method: 'POST', body: JSON.stringify(body) }),
+  transferCycleClass: (id: string, body: { toClassId: string; toScheduleId: string }) =>
+    req<{ remainingSlots: number }>(`/api/cycles/${id}/transfer-class`, { method: 'POST', body: JSON.stringify(body) }),
   enrollStudent: (body: {
     studentId: string
     classId?: string

@@ -530,6 +530,10 @@ func (h *Handler) approveAllReports(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) listFees(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
+	if u.Role == "ADMIN" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "akses keuangan tidak tersedia untuk admin"})
+		return
+	}
 	teacherID := ""
 	if u.Role == "TEACHER" {
 		teacherID = u.ID
@@ -544,6 +548,10 @@ func (h *Handler) listFees(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) listPayouts(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
+	if u.Role == "ADMIN" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "akses keuangan tidak tersedia untuk admin"})
+		return
+	}
 	teacherID := ""
 	if u.Role == "TEACHER" {
 		teacherID = u.ID

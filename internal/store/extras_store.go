@@ -66,7 +66,7 @@ func (s *SQLiteStore) CreateAnnouncement(ctx context.Context, actorID string, in
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return Announcement{}, err
 	}
 	id := newID()
@@ -95,7 +95,7 @@ func (s *SQLiteStore) DeleteAnnouncement(ctx context.Context, actorID, id string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM announcements WHERE id = ?`, id)
@@ -150,7 +150,7 @@ func (s *SQLiteStore) ListExamScores(ctx context.Context, u User, studentID stri
 		query += ` AND e.student_id = ?`
 		args = append(args, strings.TrimSpace(studentID))
 	}
-	if u.Role != "OWNER" {
+	if u.Role != "OWNER" && u.Role != "ADMIN" {
 		query += ` AND EXISTS (
 			SELECT 1 FROM participations p
 			JOIN lessons l ON l.id = p.lesson_id
@@ -250,7 +250,7 @@ func (s *SQLiteStore) CreateExamScore(ctx context.Context, u User, in CreateExam
 	now := nowUTC()
 	status := "PENDING"
 	var reviewedBy, approvedAt *string
-	if u.Role == "OWNER" {
+	if u.Role == "OWNER" || u.Role == "ADMIN" {
 		status = "APPROVED"
 		reviewedBy = &u.ID
 		approvedAt = &now
@@ -281,7 +281,7 @@ func (s *SQLiteStore) ApproveExamScore(ctx context.Context, actorID, id string) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	now := nowUTC()
@@ -308,7 +308,7 @@ func (s *SQLiteStore) DeleteExamScore(ctx context.Context, actorID, id string) e
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM exam_scores WHERE id = ?`, id)

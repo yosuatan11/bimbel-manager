@@ -206,6 +206,7 @@ type CreateTeacherInput struct {
 	Password string `json:"password"`
 	Phone    string `json:"phone"`
 	Subjects string `json:"subjects"`
+	Role     string `json:"role"` // TEACHER (default) | ADMIN
 }
 
 func (s *SQLiteStore) CreateTeacher(ctx context.Context, actorID string, in CreateTeacherInput) (User, error) {
@@ -237,15 +238,19 @@ func (s *SQLiteStore) CreateTeacher(ctx context.Context, actorID string, in Crea
 		return User{}, domain.NewBusinessError("Email sudah terdaftar.")
 	}
 
+	role := "TEACHER"
+	if strings.EqualFold(strings.TrimSpace(in.Role), "ADMIN") {
+		role = "ADMIN"
+	}
 	id := newID()
 	now := nowUTC()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO users (id, name, email, password_hash, role, active, phone, subjects, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'TEACHER', 1, ?, ?, ?, ?)
-	`, id, in.Name, in.Email, string(hash), strings.TrimSpace(in.Phone), strings.TrimSpace(in.Subjects), now, now); err != nil {
+		VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+	`, id, in.Name, in.Email, string(hash), role, strings.TrimSpace(in.Phone), strings.TrimSpace(in.Subjects), now, now); err != nil {
 		return User{}, err
 	}
-	if err := logAudit(tx, actorID, "CREATE_TEACHER", id, "Menambah guru "+in.Name); err != nil {
+	if err := logAudit(tx, actorID, "CREATE_TEACHER", id, "Menambah "+role+" "+in.Name); err != nil {
 		return User{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -253,7 +258,7 @@ func (s *SQLiteStore) CreateTeacher(ctx context.Context, actorID string, in Crea
 	}
 
 	return User{
-		ID: id, Name: in.Name, Email: in.Email, Role: "TEACHER", Active: true,
+		ID: id, Name: in.Name, Email: in.Email, Role: role, Active: true,
 		Phone: strings.TrimSpace(in.Phone), Subjects: strings.TrimSpace(in.Subjects),
 		CreatedAt: now, UpdatedAt: now,
 	}, nil
@@ -283,7 +288,7 @@ func (s *SQLiteStore) UpdateTeacher(ctx context.Context, actorID, id string, in 
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users SET name = ?, phone = ?, subjects = ?, active = ?, updated_at = ?
-		WHERE id = ? AND role = 'TEACHER'
+		WHERE id = ? AND role IN ('TEACHER', 'ADMIN')
 	`, in.Name, strings.TrimSpace(in.Phone), strings.TrimSpace(in.Subjects), activeInt, nowUTC(), id)
 	if err != nil {
 		return err

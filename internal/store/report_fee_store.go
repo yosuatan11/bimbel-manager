@@ -274,7 +274,7 @@ func (s *SQLiteStore) ApproveSubmittedReports(ctx context.Context, actorID, less
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return 0, err
 	}
 	now := nowUTC()
@@ -789,9 +789,10 @@ type ParentPortalData struct {
 	UpcomingLessons []Lesson       `json:"upcomingLessons"`
 	Invoices        []Invoice      `json:"invoices"`
 	Reports         []Report       `json:"reports"`
-	Announcements   []Announcement `json:"announcements"`
-	ExamScores      []ExamScore    `json:"examScores"`
-	ExpiresAt       string         `json:"expiresAt"`
+	Announcements   []Announcement      `json:"announcements"`
+	ExamScores      []ExamScore         `json:"examScores"`
+	Siblings        []SiblingPortalLink `json:"siblings,omitempty"`
+	ExpiresAt       string              `json:"expiresAt"`
 }
 
 func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken string) (ParentPortalData, error) {
@@ -952,6 +953,30 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 	if err != nil {
 		return ParentPortalData{}, err
 	}
+	var siblings []SiblingPortalLink
+	if detail.Student.GuardianPhone != "" {
+		if secret, serr := parentLinkSecret(); serr == nil {
+			sRows, serr := s.db.QueryContext(ctx, `
+				SELECT st.id, st.name, st.level, COALESCE(MAX(pl.version), 0)
+				FROM students st
+				JOIN parent_links pl ON pl.student_id = st.id AND pl.revoked_at IS NULL AND pl.expires_at > ?
+				WHERE st.guardian_phone = ? AND st.id != ? AND st.active = 1
+				GROUP BY st.id
+				ORDER BY st.name ASC
+			`, nowUTC(), detail.Student.GuardianPhone, studentID)
+			if serr == nil {
+				for sRows.Next() {
+					var sib SiblingPortalLink
+					var ver int
+					if err := sRows.Scan(&sib.StudentID, &sib.StudentName, &sib.Level, &ver); err == nil && ver > 0 {
+						sib.Token = permanentParentToken(secret, sib.StudentID, ver)
+						siblings = append(siblings, sib)
+					}
+				}
+				_ = sRows.Close()
+			}
+		}
+	}
 	return ParentPortalData{
 		BimbelName:      st.Name,
 		AdminWhatsapp:   st.AdminWhatsapp,
@@ -962,6 +987,7 @@ func (s *SQLiteStore) GetParentPortalByToken(ctx context.Context, rawToken strin
 		Reports:         reports,
 		Announcements:   announcements,
 		ExamScores:      examScores,
+		Siblings:        siblings,
 		ExpiresAt:       expiresAtStr,
 	}, nil
 }

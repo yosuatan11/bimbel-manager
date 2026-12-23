@@ -39,6 +39,18 @@ func requireOwnerTx(ctx context.Context, tx *sql.Tx, actorID string) error {
 	return nil
 }
 
+// requireStaffTx ensures actor is OWNER or ADMIN (operational access).
+func requireStaffTx(ctx context.Context, tx *sql.Tx, actorID string) error {
+	role, err := actorRoleTx(ctx, tx, actorID)
+	if err != nil {
+		return err
+	}
+	if role != "OWNER" && role != "ADMIN" {
+		return domain.NewForbiddenError("Akses hanya untuk pemilik atau admin.")
+	}
+	return nil
+}
+
 // requireLessonActorTx ensures actor is OWNER or the lesson's teacher.
 // Returns lesson teacher ID, status, and starts_at.
 func requireLessonActorTx(ctx context.Context, tx *sql.Tx, actorID, lessonID string) (teacherID, status, startsAt string, err error) {
@@ -54,7 +66,7 @@ func requireLessonActorTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 	if err != nil {
 		return "", "", "", err
 	}
-	if role != "OWNER" && teacherID != actorID {
+	if role != "OWNER" && role != "ADMIN" && teacherID != actorID {
 		return "", "", "", domain.NewForbiddenError("Akses sesi hanya untuk pemilik atau guru pengampu.")
 	}
 	return teacherID, status, startsAt, nil

@@ -80,3 +80,17 @@ func (h *Handler) createTrialStudent(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, res)
 }
+
+func (h *Handler) transferCycleClass(w http.ResponseWriter, r *http.Request) {
+	var in store.TransferCycleClassInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	remaining, err := h.store.TransferCycleClass(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"remainingSlots": remaining})
+}

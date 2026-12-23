@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS users (
 	name TEXT NOT NULL,
 	email TEXT NOT NULL UNIQUE,
 	password_hash TEXT NOT NULL,
-	role TEXT NOT NULL DEFAULT 'TEACHER' CHECK (role IN ('OWNER', 'TEACHER')),
+	role TEXT NOT NULL DEFAULT 'TEACHER' CHECK (role IN ('OWNER', 'ADMIN', 'TEACHER')),
 	active INTEGER NOT NULL DEFAULT 1,
 	phone TEXT NOT NULL DEFAULT '',
 	subjects TEXT NOT NULL DEFAULT '',
@@ -411,6 +411,53 @@ CREATE INDEX IF NOT EXISTS idx_class_schedules_class ON class_schedules(class_id
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN is_trial INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN discount INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN discount_note TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE class_groups ADD COLUMN is_intensive INTEGER NOT NULL DEFAULT 0`)
+
+	// Idempotent migration: allow 'ADMIN' role in users CHECK constraint.
+	{
+		var usersSQL string
+		if err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='users'`).Scan(&usersSQL); err == nil {
+			if !strings.Contains(usersSQL, "'ADMIN'") {
+				if _, err := s.db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+					return err
+				}
+				tx, err := s.db.Begin()
+				if err != nil {
+					return err
+				}
+				stmts := []string{
+					`CREATE TABLE users_new (
+						id TEXT PRIMARY KEY,
+						name TEXT NOT NULL,
+						email TEXT NOT NULL UNIQUE,
+						password_hash TEXT NOT NULL,
+						role TEXT NOT NULL DEFAULT 'TEACHER' CHECK (role IN ('OWNER', 'ADMIN', 'TEACHER')),
+						active INTEGER NOT NULL DEFAULT 1,
+						phone TEXT NOT NULL DEFAULT '',
+						subjects TEXT NOT NULL DEFAULT '',
+						created_at TEXT NOT NULL,
+						updated_at TEXT NOT NULL
+					)`,
+					`INSERT INTO users_new (id, name, email, password_hash, role, active, phone, subjects, created_at, updated_at)
+					 SELECT id, name, email, password_hash, role, active, phone, subjects, created_at, updated_at FROM users`,
+					`DROP TABLE users`,
+					`ALTER TABLE users_new RENAME TO users`,
+				}
+				for _, q := range stmts {
+					if _, err := tx.Exec(q); err != nil {
+						_ = tx.Rollback()
+						_, _ = s.db.Exec(`PRAGMA foreign_keys = ON`)
+						return fmt.Errorf("migrate users role check: %w", err)
+					}
+				}
+				if err := tx.Commit(); err != nil {
+					_, _ = s.db.Exec(`PRAGMA foreign_keys = ON`)
+					return err
+				}
+				_, _ = s.db.Exec(`PRAGMA foreign_keys = ON`)
+			}
+		}
+	}
 	// Permanent parent links: version column (idempotent migration).
 	{
 		rows, err := s.db.Query(`PRAGMA table_info(parent_links)`)

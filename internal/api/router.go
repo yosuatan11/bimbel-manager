@@ -68,28 +68,29 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			// Students & Cycles
 			r.Get("/students", h.listStudents)
 			r.Get("/students/{id}", h.getStudentDetail)
-			r.With(h.requireOwner).Post("/students", h.createStudent)
-			r.With(h.requireOwner).Post("/students/trial", h.createTrialStudent)
-			r.With(h.requireOwner).Put("/students/{id}", h.updateStudent)
+			r.With(h.requireStaff).Post("/students", h.createStudent)
+			r.With(h.requireStaff).Post("/students/trial", h.createTrialStudent)
+			r.With(h.requireStaff).Put("/students/{id}", h.updateStudent)
 			r.Get("/cycles", h.listCycles)
 			r.With(h.requireOwner).Post("/cycles", h.createCycle)
 			r.With(h.requireOwner).Post("/cycles/with-invoice", h.createCycleWithInvoice)
 			r.With(h.requireOwner).Post("/wizard/register", h.wizardRegister)
 			r.With(h.requireOwner).Post("/cycles/{id}/pay", h.markCyclePaid)
-			r.With(h.requireOwner).Post("/cycles/{id}/renew", h.renewCycle)
-			r.With(h.requireOwner).Post("/cycles/{id}/status", h.updateCycleStatus)
-			r.With(h.requireOwner).Post("/enrollments", h.enrollStudent)
+			r.With(h.requireStaff).Post("/cycles/{id}/renew", h.renewCycle)
+			r.With(h.requireStaff).Post("/cycles/{id}/status", h.updateCycleStatus)
+			r.With(h.requireStaff).Post("/cycles/{id}/transfer-class", h.transferCycleClass)
+			r.With(h.requireStaff).Post("/enrollments", h.enrollStudent)
 
 			// Classes & Packages
 			r.Get("/classes", h.listClasses)
-			r.With(h.requireOwner).Post("/classes", h.createClass)
-			r.With(h.requireOwner).Post("/classes/{id}/schedules", h.addClassSchedule)
-			r.With(h.requireOwner).Delete("/classes/{id}/schedules/{scheduleId}", h.deleteClassSchedule)
-			r.With(h.requireOwner).Post("/classes/{id}/renew-all", h.renewClassCycles)
+			r.With(h.requireStaff).Post("/classes", h.createClass)
+			r.With(h.requireStaff).Post("/classes/{id}/schedules", h.addClassSchedule)
+			r.With(h.requireStaff).Delete("/classes/{id}/schedules/{scheduleId}", h.deleteClassSchedule)
+			r.With(h.requireStaff).Post("/classes/{id}/renew-all", h.renewClassCycles)
 			r.Get("/classes/{id}/members", h.listClassMembers)
-			r.With(h.requireOwner).Post("/classes/{id}/members", h.addClassMember)
-			r.With(h.requireOwner).Post("/classes/{id}/members/bulk", h.addClassMembersBulk)
-			r.With(h.requireOwner).Delete("/classes/{id}/members/{studentId}", h.removeClassMember)
+			r.With(h.requireStaff).Post("/classes/{id}/members", h.addClassMember)
+			r.With(h.requireStaff).Post("/classes/{id}/members/bulk", h.addClassMembersBulk)
+			r.With(h.requireStaff).Delete("/classes/{id}/members/{studentId}", h.removeClassMember)
 			r.Get("/packages", h.listPackages)
 			r.With(h.requireOwner).Post("/packages", h.createPackage)
 			r.With(h.requireOwner).Put("/packages/{id}", h.updatePackage)
@@ -97,16 +98,15 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			// Lessons & Attendance
 			r.Get("/lessons", h.listLessons)
 			r.Get("/lessons/{id}", h.getLessonDetail)
-			// Lesson management is owner-only; teachers submit availability instead.
-			r.With(h.requireOwner).Post("/lessons", h.createLesson)
-			r.With(h.requireOwner).Post("/lessons/holiday", h.holidayCancelLessons)
-			r.With(h.requireOwner).Put("/lessons/{id}", h.updateLesson)
-			r.With(h.requireOwner).Post("/lessons/{id}/cancel", h.cancelLesson)
-			r.With(h.requireOwner).Delete("/lessons/{id}", h.deleteLesson)
-			r.With(h.requireOwner).Post("/lessons/{id}/participants", h.addParticipant)
-			r.With(h.requireOwner).Post("/lessons/{id}/duplicate", h.duplicateLesson)
+			r.With(h.requireStaff).Post("/lessons", h.createLesson)
+			r.With(h.requireStaff).Post("/lessons/holiday", h.holidayCancelLessons)
+			r.With(h.requireStaff).Put("/lessons/{id}", h.updateLesson)
+			r.With(h.requireStaff).Post("/lessons/{id}/cancel", h.cancelLesson)
+			r.With(h.requireStaff).Delete("/lessons/{id}", h.deleteLesson)
+			r.With(h.requireStaff).Post("/lessons/{id}/participants", h.addParticipant)
+			r.With(h.requireStaff).Post("/lessons/{id}/duplicate", h.duplicateLesson)
 
-			// Teacher availability (jadwal kosong): teacher sets own, owner any.
+			// Teacher availability (jadwal kosong): teacher sets own, owner/admin any.
 			r.Get("/availability", h.listAvailability)
 			r.Put("/availability", h.setAvailability)
 			r.Post("/lessons/{id}/attendance", h.finalizeAttendance)
@@ -117,8 +117,8 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Post("/reports", h.saveReport)
 			r.Post("/reports/copy-topic", h.copyClassTopic)
 			r.Post("/reports/{id}/submit", h.submitReport)
-			r.With(h.requireOwner).Post("/reports/{id}/review", h.reviewReport)
-			r.With(h.requireOwner).Post("/reports/approve-all", h.approveAllReports)
+			r.With(h.requireStaff).Post("/reports/{id}/review", h.reviewReport)
+			r.With(h.requireStaff).Post("/reports/approve-all", h.approveAllReports)
 
 			// Fees, Payouts & Invoices
 			r.Get("/fees", h.listFees)
@@ -130,12 +130,12 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Post("/invoices/{id}/cancel", h.cancelInvoice)
 			r.With(h.requireOwner).Get("/invoices/{id}/proof", h.getInvoiceProof)
 
-			// Parent Links, Settings, Audit & Backup (OWNER only)
+			// Parent Links (Staff), Settings, Audit & Backup (OWNER only)
 			r.With(h.requireOwner).Put("/settings", h.updateSettings)
-			r.With(h.requireOwner).Get("/parent-links", h.listParentLinks)
-			r.With(h.requireOwner).Post("/students/{id}/parent-links", h.createParentLink)
-			r.With(h.requireOwner).Post("/students/{id}/parent-link/rotate", h.rotateParentLink)
-			r.With(h.requireOwner).Post("/parent-links/{id}/revoke", h.revokeParentLink)
+			r.With(h.requireStaff).Get("/parent-links", h.listParentLinks)
+			r.With(h.requireStaff).Post("/students/{id}/parent-links", h.createParentLink)
+			r.With(h.requireStaff).Post("/students/{id}/parent-link/rotate", h.rotateParentLink)
+			r.With(h.requireStaff).Post("/parent-links/{id}/revoke", h.revokeParentLink)
 			r.With(h.requireOwner).Get("/audit", h.listAudit)
 			r.With(h.requireOwner).Get("/backup", h.downloadBackup)
 			r.With(h.requireOwner).Get("/export/students", h.exportStudents)
@@ -143,13 +143,13 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.With(h.requireOwner).Get("/export/fees", h.exportFees)
 
 			r.Get("/announcements", h.listAnnouncements)
-			r.With(h.requireOwner).Post("/announcements", h.createAnnouncement)
-			r.With(h.requireOwner).Delete("/announcements/{id}", h.deleteAnnouncement)
+			r.With(h.requireStaff).Post("/announcements", h.createAnnouncement)
+			r.With(h.requireStaff).Delete("/announcements/{id}", h.deleteAnnouncement)
 
 			r.Get("/exam-scores", h.listExamScores)
 			r.Post("/exam-scores", h.createExamScore)
-			r.With(h.requireOwner).Post("/exam-scores/{id}/approve", h.approveExamScore)
-			r.With(h.requireOwner).Delete("/exam-scores/{id}", h.deleteExamScore)
+			r.With(h.requireStaff).Post("/exam-scores/{id}/approve", h.approveExamScore)
+			r.With(h.requireStaff).Delete("/exam-scores/{id}", h.deleteExamScore)
 		})
 	})
 
@@ -178,6 +178,17 @@ func (h *Handler) requireOwner(next http.Handler) http.Handler {
 		u := currentUser(r)
 		if u.Role != "OWNER" {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "akses hanya untuk pemilik bimbel"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) requireStaff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := currentUser(r)
+		if u.Role != "OWNER" && u.Role != "ADMIN" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "akses hanya untuk pemilik atau admin"})
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -117,6 +117,14 @@ var parentPortalTmpl = template.Must(template.New("parent_portal").Funcs(templat
         <p class="brand">{{.Data.BimbelName}}</p>
         <h1>{{.Data.Student.Name}}</h1>
         <p class="muted">{{.Data.Student.Level}}{{if .Data.Student.School}} • {{.Data.Student.School}}{{end}} • Wali: {{.Data.Student.GuardianName}}</p>
+        {{if .Data.Siblings}}
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid #eef1ef;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span class="muted" style="font-size:12px;font-weight:600;">Anak Lainnya:</span>
+            {{range .Data.Siblings}}
+              <a href="/p/{{.Token}}" class="badge" style="text-decoration:none;">{{.StudentName}} ({{.Level}})</a>
+            {{end}}
+          </div>
+        {{end}}
       </div>
 
       {{if .Uploaded}}

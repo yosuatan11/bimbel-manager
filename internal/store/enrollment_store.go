@@ -78,7 +78,7 @@ func (s *SQLiteStore) AddClassSchedule(ctx context.Context, actorID, classID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return ClassSchedule{}, nil, err
 	}
 	sch, warnings, err := createClassScheduleTx(ctx, tx, actorID, classID, in)
@@ -187,7 +187,7 @@ func (s *SQLiteStore) DeleteClassSchedule(ctx context.Context, actorID, schedule
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE class_schedules SET active = 0 WHERE id = ?`, scheduleID)
@@ -269,7 +269,7 @@ func (s *SQLiteStore) EnrollStudent(ctx context.Context, actorID string, in Enro
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return EnrollResult{}, err
 	}
 	res, err := enrollStudentTx(ctx, tx, actorID, in)
@@ -553,7 +553,7 @@ func (s *SQLiteStore) UpdateCycleStatus(ctx context.Context, actorID, cycleID st
 		return CycleStatusResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return CycleStatusResult{}, err
 	}
 
@@ -671,7 +671,7 @@ func (s *SQLiteStore) RenewClassCycles(ctx context.Context, actorID, classID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `
@@ -737,7 +737,7 @@ func (s *SQLiteStore) CreateTrialStudent(ctx context.Context, actorID string, in
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return TrialStudentResult{}, err
 	}
 	stu, err := createStudentTx(ctx, tx, actorID, StudentInput{
@@ -782,4 +782,157 @@ func (s *SQLiteStore) CreateTrialStudent(ctx context.Context, actorID string, in
 		return TrialStudentResult{}, err
 	}
 	return TrialStudentResult{Student: stu, Lesson: lesPtr}, nil
+}
+
+type TransferCycleClassInput struct {
+	ToClassID    string `json:"toClassId"`
+	ToScheduleID string `json:"toScheduleId"`
+}
+
+func (s *SQLiteStore) TransferCycleClass(ctx context.Context, actorID, cycleID string, in TransferCycleClassInput) (int, error) {
+	in.ToClassID = strings.TrimSpace(in.ToClassID)
+	in.ToScheduleID = strings.TrimSpace(in.ToScheduleID)
+	if in.ToClassID == "" || in.ToScheduleID == "" {
+		return 0, domain.NewBusinessError("Kelas tujuan dan pilihan jam wajib dipilih.")
+	}
+
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
+		return 0, err
+	}
+
+	var stuID string
+	var oldClassID sql.NullString
+	var total, used int
+	var status string
+	err = tx.QueryRowContext(ctx, `
+		SELECT c.student_id, c.class_id, c.total, COALESCE(c.status, 'ACTIVE'),
+		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NOT NULL)
+		FROM cycles c WHERE c.id = ?
+	`, cycleID).Scan(&stuID, &oldClassID, &total, &status, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, domain.NewBusinessError("Keikutsertaan tidak ditemukan.")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if status == "STOPPED" {
+		return 0, domain.NewBusinessError("Keikutsertaan yang sudah berhenti tidak dapat dipindahkan.")
+	}
+	remaining := total - used
+	if remaining <= 0 {
+		return 0, domain.NewBusinessError("Sisa kuota sudah habis.")
+	}
+
+	var toClassName, toLoc string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT name, location FROM class_groups WHERE id = ? AND active = 1
+	`, in.ToClassID).Scan(&toClassName, &toLoc); err != nil {
+		return 0, domain.NewBusinessError("Kelas tujuan tidak ditemukan atau tidak aktif.")
+	}
+	var schLabel, toTeacherID, daysCSV, startTime string
+	var durMin int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT label, teacher_id, days_of_week, start_time, duration_minutes
+		FROM class_schedules WHERE id = ? AND class_id = ? AND active = 1
+	`, in.ToScheduleID, in.ToClassID).Scan(&schLabel, &toTeacherID, &daysCSV, &startTime, &durMin); err != nil {
+		return 0, domain.NewBusinessError("Pilihan jam tujuan tidak ditemukan.")
+	}
+
+	now := nowUTC()
+	// 1. Keluarkan dari sesi mendatang yang belum diabsen
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM participations
+		WHERE cycle_id = ? AND attendance IS NULL
+		  AND lesson_id IN (SELECT id FROM lessons WHERE status = 'SCHEDULED' AND starts_at >= ?)
+	`, cycleID, now); err != nil {
+		return 0, err
+	}
+
+	// 2. Nonaktifkan membership lama (dan arsipkan kelas lama bila kosong)
+	if oldClassID.Valid && oldClassID.String != "" && oldClassID.String != in.ToClassID {
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE memberships SET active = 0, status = 'STOPPED', stopped_at = ?
+			WHERE class_id = ? AND student_id = ?
+		`, now, oldClassID.String, stuID)
+		var remOld int
+		_ = tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM memberships WHERE class_id = ? AND status IN ('ACTIVE', 'PAUSED')
+		`, oldClassID.String).Scan(&remOld)
+		if remOld == 0 {
+			_, _ = tx.ExecContext(ctx, `UPDATE class_groups SET archived = 1 WHERE id = ?`, oldClassID.String)
+		}
+	}
+
+	// 3. Upsert membership kelas baru & unarchive kelas baru
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO memberships (id, class_id, schedule_id, student_id, status, active)
+		VALUES (?, ?, ?, ?, 'ACTIVE', 1)
+		ON CONFLICT(class_id, student_id) DO UPDATE SET schedule_id = excluded.schedule_id, status = 'ACTIVE', active = 1, stopped_at = NULL, stop_quota_action = ''
+	`, newID(), in.ToClassID, in.ToScheduleID, stuID); err != nil {
+		return 0, err
+	}
+	_, _ = tx.ExecContext(ctx, `UPDATE class_groups SET archived = 0 WHERE id = ?`, in.ToClassID)
+
+	// 4. Update cycle ke kelas/jam/guru baru
+	newName := fmt.Sprintf("%s — %s", toClassName, schLabel)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE cycles SET name = ?, class_id = ?, schedule_id = ?, teacher_id = ?, days_of_week = ?, start_time = ?, status = 'ACTIVE'
+		WHERE id = ?
+	`, newName, in.ToClassID, in.ToScheduleID, toTeacherID, daysCSV, startTime, cycleID); err != nil {
+		return 0, err
+	}
+
+	// 5. Pasang ke sesi SCHEDULED mendatang milik schedule tujuan; buat sesi baru jika kurang
+	lRows, err := tx.QueryContext(ctx, `
+		SELECT id FROM lessons
+		WHERE schedule_id = ? AND status = 'SCHEDULED' AND starts_at >= ?
+		ORDER BY starts_at ASC LIMIT ?
+	`, in.ToScheduleID, now, remaining)
+	if err != nil {
+		return 0, err
+	}
+	var attachIDs []string
+	for lRows.Next() {
+		var lid string
+		if err := lRows.Scan(&lid); err == nil {
+			attachIDs = append(attachIDs, lid)
+		}
+	}
+	_ = lRows.Close()
+	for _, lid := range attachIDs {
+		_, _ = tx.ExecContext(ctx, `INSERT OR IGNORE INTO participations (id, lesson_id, cycle_id) VALUES (?, ?, ?)`, newID(), lid, cycleID)
+	}
+	if len(attachIDs) < remaining {
+		days := parseDaysCSV(daysCSV)
+		starts, err := generateRoutineStarts("", startTime, days, remaining)
+		if err != nil {
+			return 0, err
+		}
+		for i := len(attachIDs); i < len(starts) && i < remaining; i++ {
+			sISO := starts[i].Format(time.RFC3339Nano)
+			eISO := starts[i].Add(time.Duration(durMin) * time.Minute).Format(time.RFC3339Nano)
+			lid := newID()
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO lessons (id, title, class_id, schedule_id, teacher_id, starts_at, ends_at, location, status, version, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'SCHEDULED', 1, ?)
+			`, lid, newName, in.ToClassID, in.ToScheduleID, toTeacherID, sISO, eISO, toLoc, now); err != nil {
+				return 0, err
+			}
+			_, _ = tx.ExecContext(ctx, `INSERT OR IGNORE INTO participations (id, lesson_id, cycle_id) VALUES (?, ?, ?)`, newID(), lid, cycleID)
+		}
+	}
+
+	if err := logAudit(tx, actorID, "TRANSFER_CYCLE_CLASS", cycleID, "Pindah kelas ke "+newName); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return remaining, nil
 }

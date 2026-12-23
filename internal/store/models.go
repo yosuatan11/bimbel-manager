@@ -78,6 +78,7 @@ type ClassGroup struct {
 	Price         int             `json:"price"`
 	TotalSessions int             `json:"totalSessions"`
 	FeePerSession int             `json:"feePerSession"`
+	IsIntensive   bool            `json:"isIntensive"`
 	Archived      bool            `json:"archived"`
 	Active        bool            `json:"active"`
 	MemberCount   int             `json:"memberCount"`
@@ -248,6 +249,13 @@ type ParentLink struct {
 	ExpiresAt    string  `json:"expiresAt"`
 	RevokedAt    *string `json:"revokedAt"`
 	CreatedAt    string  `json:"createdAt"`
+}
+
+type SiblingPortalLink struct {
+	StudentID   string `json:"studentId"`
+	StudentName string `json:"studentName"`
+	Level       string `json:"level"`
+	Token       string `json:"token"`
 }
 
 type AuditEvent struct {

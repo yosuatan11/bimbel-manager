@@ -264,7 +264,7 @@ func (s *SQLiteStore) CreateLesson(ctx context.Context, actorID string, in Creat
 		return CreateLessonResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return CreateLessonResult{}, err
 	}
 	if in.TeacherID == "" {
@@ -402,7 +402,7 @@ func (s *SQLiteStore) CancelLesson(ctx context.Context, actorID, lessonID, reaso
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `
@@ -428,7 +428,7 @@ func (s *SQLiteStore) DeleteLesson(ctx context.Context, actorID, lessonID string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 
@@ -513,7 +513,7 @@ func (s *SQLiteStore) CancelLessonsByDateRange(ctx context.Context, actorID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return 0, err
 	}
 
@@ -567,7 +567,7 @@ func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromT
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return 0, err
 	}
 	if err := validateTeacherTx(ctx, tx, in.ToTeacherID); err != nil {
@@ -706,7 +706,7 @@ func (s *SQLiteStore) UpdateLesson(ctx context.Context, actorID, lessonID string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return nil, err
 	}
 	var status, currentTeacherID string
@@ -773,7 +773,7 @@ func (s *SQLiteStore) AddParticipant(ctx context.Context, actorID, lessonID, cyc
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return err
 	}
 	var status string
@@ -857,7 +857,7 @@ func (s *SQLiteStore) DuplicateLesson(ctx context.Context, actorID, lessonID, st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := requireOwnerTx(ctx, tx, actorID); err != nil {
+	if err := requireStaffTx(ctx, tx, actorID); err != nil {
 		return DuplicateLessonResult{}, err
 	}
 	var title, teacherID, srcStartsAt, srcEndsAt, location string
@@ -1196,6 +1196,22 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 		UPDATE lessons SET status = 'COMPLETED', teacher_id = ?, version = version + 1 WHERE id = ?
 	`, feeTeacherID, lessonID); err != nil {
 		return err
+	}
+	// Kelas intensif sementara: otomatis arsip jika tidak ada lagi sisa slot aktif di kelas itu.
+	var clsID sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT class_id FROM lessons WHERE id = ?`, lessonID).Scan(&clsID); err == nil && clsID.Valid && clsID.String != "" {
+		var isIntensive int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(is_intensive, 0) FROM class_groups WHERE id = ?`, clsID.String).Scan(&isIntensive); err == nil && isIntensive == 1 {
+			var openSlots int
+			_ = tx.QueryRowContext(ctx, `
+				SELECT COUNT(*) FROM slots sl
+				JOIN cycles c ON c.id = sl.cycle_id
+				WHERE c.class_id = ? AND COALESCE(c.status, 'ACTIVE') = 'ACTIVE' AND sl.consumed_at IS NULL
+			`, clsID.String).Scan(&openSlots)
+			if openSlots == 0 {
+				_, _ = tx.ExecContext(ctx, `UPDATE class_groups SET archived = 1 WHERE id = ?`, clsID.String)
+			}
+		}
 	}
 	auditNote := fmt.Sprintf("Finalisasi kehadiran (%d peserta)", len(entries))
 	if feeTeacherID != teacherID {

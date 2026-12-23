@@ -488,3 +488,20 @@ absensi); laporan ke wali tetap per sesi untuk kelompok dan privat.
 Belum: diskon kakak-beradik, wali banyak anak, pindah kelas, kelas
 intensif, peran Admin; privat di halaman Siswa dan satu formulir satu
 tampilan belum terverifikasi di layar.
+
+### Batch peran Admin, pindah kelas, wali banyak anak (23 Desember 2026)
+
+Terpasang di produksi jam 15.08, tes lulus, produksi 200:
+
+- **Peran Admin:** input operasional (siswa, trial, enrollment, kelas,
+  jadwal, review laporan); keuangan dan honor tetap Owner.
+- **Pindah Kelas:** sisa kuota ikut pindah.
+- **Kelas intensif dan arsip** kelas dikenal sistem.
+- **Wali banyak anak:** pengelompokan otomatis lewat No. HP Wali yang sama
+  persis pada 2+ siswa aktif. Tiap anak tetap punya tautan portal aktif,
+  tetapi di portal salah satu anak muncul bar "Anak Lainnya:" berisi tombol
+  nama & jenjang anak lain; klik langsung berpindah portal anak itu
+  (jadwal, tagihan, bukti transfer, nilai, laporan). Wali cukup simpan
+  1 tautan.
+
+Belum terlihat: diskon kakak-beradik.
