@@ -504,4 +504,5 @@ Terpasang di produksi jam 15.08, tes lulus, produksi 200:
   (jadwal, tagihan, bukti transfer, nilai, laporan). Wali cukup simpan
   1 tautan.
 
-Belum terlihat: diskon kakak-beradik.
+- **Diskon per siswa** saat enrollment, dengan catatan diskon; tidak boleh
+  melebihi harga paket, tagihan memakai harga bersih.
