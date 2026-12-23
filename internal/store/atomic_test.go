@@ -17,7 +17,7 @@ func setupStore(t *testing.T) (*SQLiteStore, User, User) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	_, owner, err := st.Login(ctx, "owner@bimbel.local", "owner-password-123", "127.0.0.1", "test")
+	_, owner, err := st.Login(ctx, "owner@bimbel.local", "owner-password-123", "127.0.0.1", "test", false)
 	if err != nil {
 		t.Fatalf("login owner: %v", err)
 	}

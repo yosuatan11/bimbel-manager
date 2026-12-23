@@ -12,15 +12,20 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Remember bool   `json:"remember"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
-	token, user, err := h.store.Login(r.Context(), body.Email, body.Password, clientIP(r), r.UserAgent())
+	token, user, err := h.store.Login(r.Context(), body.Email, body.Password, clientIP(r), r.UserAgent(), body.Remember)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	maxAge := 0 // session cookie: gone when the browser closes
+	if body.Remember {
+		maxAge = int(store.RememberSessionTTL.Seconds())
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -29,7 +34,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   7 * 24 * 3600,
+		MaxAge:   maxAge,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"user": user})
 }
@@ -104,6 +109,21 @@ func (h *Handler) updateTeacher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.store.UpdateTeacher(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) resetUserPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NewPassword string `json:"newPassword"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	if err := h.store.ResetUserPassword(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), body.NewPassword); err != nil {
 		writeErr(w, err)
 		return
 	}

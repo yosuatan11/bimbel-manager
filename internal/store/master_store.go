@@ -75,8 +75,8 @@ func (s *SQLiteStore) UpdateSettings(ctx context.Context, actorID string, in Upd
 	if in.MinNoticeHours != nil && *in.MinNoticeHours < 0 {
 		return Settings{}, domain.NewBusinessError("Minimal jam kabar tidak boleh negatif.")
 	}
-	if in.LinkDays != nil && (*in.LinkDays < 1 || *in.LinkDays > 365) {
-		return Settings{}, domain.NewBusinessError("Masa berlaku tautan orang tua minimal 1 hari.")
+	if in.LinkDays != nil && (*in.LinkDays < 0 || *in.LinkDays > 365) {
+		return Settings{}, domain.NewBusinessError("Masa berlaku tautan orang tua harus 0 (tanpa batas) sampai 365 hari.")
 	}
 	if in.DurationMinutes != nil && (*in.DurationMinutes < 15 || *in.DurationMinutes > 480) {
 		return Settings{}, domain.NewBusinessError("Durasi sesi harus antara 15 sampai 480 menit.")
@@ -533,7 +533,7 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 }
 
 func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID string) ([]Membership, error) {
-	if actor.Role != "OWNER" {
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `
 			SELECT COUNT(*) FROM lessons WHERE class_id = ? AND teacher_id = ?
@@ -677,9 +677,37 @@ func (s *SQLiteStore) RemoveClassMember(ctx context.Context, actorID, classID, s
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Hentikan juga keikutsertaannya (sisa kuota dibekukan) agar siswa tidak
+	// tetap terjadwal dan tertagih di kelas yang sudah ditinggalkan.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM cycles
+		WHERE class_id = ? AND student_id = ? AND COALESCE(status, 'ACTIVE') IN ('ACTIVE', 'PAUSED')
+	`, classID, studentID)
+	if err != nil {
+		return err
+	}
+	var cycleIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		cycleIDs = append(cycleIDs, id)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range cycleIDs {
+		if _, err := updateCycleStatusTx(ctx, tx, actorID, id, CycleStatusInput{Status: "STOPPED", QuotaAction: "FREEZE"}); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE memberships SET active = 0 WHERE class_id = ? AND student_id = ?
-	`, classID, studentID); err != nil {
+		UPDATE memberships SET active = 0, status = 'STOPPED', stopped_at = COALESCE(stopped_at, ?)
+		WHERE class_id = ? AND student_id = ?
+	`, nowUTC(), classID, studentID); err != nil {
 		return err
 	}
 	if err := logAudit(tx, actorID, "REMOVE_CLASS_MEMBER", classID, "Menonaktifkan anggota siswa "+studentName(tx, studentID)); err != nil {
@@ -871,7 +899,8 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NOT NULL) AS used_slots,
 		       (SELECT COUNT(*) FROM makeups m JOIN slots sl ON sl.id = m.slot_id WHERE sl.cycle_id = c.id AND m.status = 'OPEN') AS pending_makeups,
 		       c.class_id, c.schedule_id, c.teacher_id, COALESCE(tu.name, ''), c.days_of_week, c.start_time, COALESCE(c.status, 'ACTIVE'),
-		       COALESCE(c.discount, 0), COALESCE(c.discount_note, '')
+		       COALESCE(c.discount, 0), COALESCE(c.discount_note, ''),
+		       c.quota_action, c.stopped_at, c.refund_amount, c.refund_paid_at
 		FROM cycles c
 		JOIN students st ON st.id = c.student_id
 		LEFT JOIN users tu ON tu.id = c.teacher_id
@@ -908,7 +937,8 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 			&c.StartsAt, &c.PaidAt, &c.PaymentMethod, &c.PaymentReference, &c.CreatedAt,
 			&c.UsedSlots, &c.PendingMakeups,
 			&c.ClassID, &c.ScheduleID, &c.TeacherID, &c.TeacherName, &daysCSV, &c.StartTime, &c.Status,
-			&c.Discount, &c.DiscountNote); err != nil {
+			&c.Discount, &c.DiscountNote,
+			&c.QuotaAction, &c.StoppedAt, &c.RefundAmount, &c.RefundPaidAt); err != nil {
 			return nil, err
 		}
 		c.DaysOfWeek = parseDaysCSV(daysCSV)
@@ -1100,6 +1130,9 @@ type RenewCycleInput struct {
 type RenewCycleResult struct {
 	Cycle   Cycle    `json:"cycle"`
 	Invoice *Invoice `json:"invoice,omitempty"`
+	// LessonsScheduled: sesi rutin yang langsung terpasang ke paket baru.
+	LessonsScheduled int      `json:"lessonsScheduled"`
+	Warnings         []string `json:"warnings"`
 }
 
 // RenewCycle creates a fresh unpaid cycle copying the old cycle's student,
@@ -1115,19 +1148,32 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 	defer func() { _ = tx.Rollback() }()
 
 	var old Cycle
+	var daysCSV, location string
+	var durationMin int
 	err = tx.QueryRowContext(ctx, `
 		SELECT c.student_id, st.name, c.name, c.service, c.price, c.total,
-		       c.teacher_percent, c.fee_per_session, c.max_makeups, c.min_notice_hours, c.makeup_absence_policy
+		       c.teacher_percent, c.fee_per_session, c.max_makeups, c.min_notice_hours, c.makeup_absence_policy,
+		       c.class_id, c.schedule_id, c.teacher_id, c.days_of_week, c.start_time, c.duration_minutes, c.location,
+		       COALESCE(c.status, 'ACTIVE'), c.payment_method,
+		       (SELECT COUNT(*) FROM slots sl WHERE sl.cycle_id = c.id AND sl.consumed_at IS NULL)
 		FROM cycles c JOIN students st ON st.id = c.student_id
 		WHERE c.id = ?
 	`, cycleID).Scan(&old.StudentID, &old.StudentName, &old.Name, &old.Service,
 		&old.Price, &old.Total, &old.TeacherPercent, &old.FeePerSession, &old.MaxMakeups,
-		&old.MinNoticeHours, &old.MakeupAbsencePolicy)
+		&old.MinNoticeHours, &old.MakeupAbsencePolicy,
+		&old.ClassID, &old.ScheduleID, &old.TeacherID, &daysCSV, &old.StartTime, &durationMin, &location,
+		&old.Status, &old.PaymentMethod, &old.RemainingSlots)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RenewCycleResult{}, domain.NewBusinessError("Siklus belajar tidak ditemukan.")
 	}
 	if err != nil {
 		return RenewCycleResult{}, err
+	}
+	if old.PaymentMethod == "TRIAL" {
+		return RenewCycleResult{}, domain.NewBusinessError("Sesi trial tidak bisa diperpanjang. Daftarkan siswa ke kelas atau les privat.")
+	}
+	if old.Status == "PAUSED" || old.Status == "STOPPED" {
+		return RenewCycleResult{}, domain.NewBusinessError("Paket ini sedang cuti atau berhenti. Aktifkan dulu sebelum memperpanjang.")
 	}
 	if err := validatePriceTotal(old.Price, old.Total); err != nil {
 		return RenewCycleResult{}, err
@@ -1152,11 +1198,13 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 		INSERT INTO cycles (
 			id, student_id, name, service, price, total, teacher_percent, fee_per_session,
 			max_makeups, min_notice_hours, makeup_absence_policy, starts_at,
-			payment_method, payment_reference, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+			payment_method, payment_reference, created_at,
+			class_id, schedule_id, teacher_id, days_of_week, start_time, duration_minutes, location
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, old.StudentID, old.Name, old.Service, old.Price, old.Total,
 		old.TeacherPercent, feePerSession, old.MaxMakeups, old.MinNoticeHours,
-		old.MakeupAbsencePolicy, now, now); err != nil {
+		old.MakeupAbsencePolicy, now, now,
+		old.ClassID, old.ScheduleID, old.TeacherID, daysCSV, old.StartTime, durationMin, location); err != nil {
 		return RenewCycleResult{}, fmt.Errorf("insert renewed cycle: %w", err)
 	}
 	for i := 0; i < old.Total; i++ {
@@ -1166,12 +1214,29 @@ func (s *SQLiteStore) RenewCycle(ctx context.Context, actorID, cycleID string, i
 			return RenewCycleResult{}, fmt.Errorf("insert renewed slot %d: %w", i+1, err)
 		}
 	}
+	lessons := 0
+	var warnings []string
+	if old.TeacherID != nil && daysCSV != "" {
+		// Paket baru melanjutkan rutinitas setelah sesi terakhir paket lama.
+		after, err := afterLastLessonTx(ctx, tx, cycleID, now)
+		if err != nil {
+			return RenewCycleResult{}, err
+		}
+		if lessons, warnings, err = restoreRoutineLessonsTx(ctx, tx, id, old.Total, now, routineWindow{After: after}); err != nil {
+			return RenewCycleResult{}, err
+		}
+		if old.RemainingSlots == 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE cycles SET status = 'COMPLETED' WHERE id = ?`, cycleID); err != nil {
+				return RenewCycleResult{}, err
+			}
+		}
+	}
 	if err := logAudit(tx, actorID, "RENEW_CYCLE", id,
 		fmt.Sprintf("Memperpanjang paket %s untuk %s (%d pertemuan)", old.Name, old.StudentName, old.Total)); err != nil {
 		return RenewCycleResult{}, err
 	}
 
-	res := RenewCycleResult{Cycle: Cycle{
+	res := RenewCycleResult{LessonsScheduled: lessons, Warnings: warnings, Cycle: Cycle{
 		ID: id, StudentID: old.StudentID, StudentName: old.StudentName,
 		Name: old.Name, Service: old.Service, Price: old.Price, Total: old.Total,
 		TeacherPercent: old.TeacherPercent, FeePerSession: feePerSession, MaxMakeups: old.MaxMakeups,

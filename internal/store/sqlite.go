@@ -407,6 +407,12 @@ CREATE INDEX IF NOT EXISTS idx_class_schedules_class ON class_schedules(class_id
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN days_of_week TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN start_time TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN location TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN quota_action TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN stopped_at TEXT`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN refund_amount INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN refund_paid_at TEXT`)
 	_, _ = s.db.Exec(`ALTER TABLE lessons ADD COLUMN schedule_id TEXT`)
 	_, _ = s.db.Exec(`ALTER TABLE students ADD COLUMN is_trial INTEGER NOT NULL DEFAULT 0`)
 	_, _ = s.db.Exec(`ALTER TABLE cycles ADD COLUMN discount INTEGER NOT NULL DEFAULT 0`)
@@ -542,7 +548,60 @@ CREATE INDEX IF NOT EXISTS idx_class_schedules_class ON class_schedules(class_id
 	`); err != nil {
 		return fmt.Errorf("create makeup unique index: %w", err)
 	}
-	return nil
+	// Siklus berhenti yang lama hanya mencatat perlakuan kuota di keanggotaan kelas.
+	if _, err := s.db.Exec(`
+		UPDATE cycles SET quota_action = COALESCE((
+			SELECT m.stop_quota_action FROM memberships m
+			WHERE m.class_id = cycles.class_id AND m.student_id = cycles.student_id AND m.status = 'STOPPED'
+		), '')
+		WHERE status = 'STOPPED' AND quota_action = '' AND class_id IS NOT NULL
+	`); err != nil {
+		return fmt.Errorf("backfill quota action: %w", err)
+	}
+	return s.repairTrialLessons()
+}
+
+// repairTrialLessons memasang peserta pada sesi trial lama yang dibuat tanpa
+// peserta sehingga tidak bisa diabsen. Nama siswa trial yang ganda dilewati
+// karena sesinya tidak bisa dipastikan milik siapa.
+func (s *SQLiteStore) repairTrialLessons() error {
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `
+		SELECT l.id, l.teacher_id, st.id FROM lessons l
+		JOIN students st ON l.title = 'Sesi Trial — ' || st.name AND st.is_trial = 1
+		WHERE l.status = 'SCHEDULED'
+		  AND NOT EXISTS (SELECT 1 FROM participations p WHERE p.lesson_id = l.id)
+		  AND NOT EXISTS (SELECT 1 FROM cycles c WHERE c.student_id = st.id)
+		  AND (SELECT COUNT(*) FROM students o WHERE o.name = st.name AND o.is_trial = 1) = 1
+		GROUP BY st.id
+	`)
+	if err != nil {
+		return fmt.Errorf("find trial lessons: %w", err)
+	}
+	var found [][3]string
+	for rows.Next() {
+		var t [3]string
+		if err := rows.Scan(&t[0], &t[1], &t[2]); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		found = append(found, t)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, t := range found {
+		if err := attachTrialCycleTx(ctx, tx, t[2], t[1], t[0], nowUTC()); err != nil {
+			return fmt.Errorf("repair trial lesson: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *SQLiteStore) seedDefaults() error {

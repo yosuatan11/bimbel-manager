@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 
 export function Button({
   variant = 'primary',
@@ -14,17 +16,17 @@ export function Button({
   loading?: boolean
 }) {
   const base =
-    'inline-flex items-center justify-center gap-1.5 font-semibold rounded-xl transition-all disabled:opacity-50 cursor-pointer'
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold rounded-xl transition-all disabled:opacity-50 cursor-pointer active:opacity-75'
   const sizes = {
-    sm: 'h-8 px-3 text-xs',
-    md: 'min-h-[40px] px-4 text-[13px]',
+    sm: 'h-9 px-3 text-[13px] max-md:text-[14px]',
+    md: 'min-h-[44px] px-4 text-[14.5px]',
   }
   const variants = {
     primary:
-      'bg-gradient-to-br from-[#316e4d] to-[#1f5137] hover:from-[#2a6043] hover:to-[#19422d] text-white shadow-[0_3px_10px_rgba(49,110,77,0.24)]',
+      'bg-linear-to-b from-[#2b7a54] to-[#1f5d40] hover:from-[#256c4a] hover:to-[#184a33] text-white shadow-[0_1px_2px_rgba(16,33,25,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
     secondary:
-      'bg-white hover:bg-[#f4f8f5] text-[#141c18] border border-[#dce3df] hover:border-[#316e4d]/50 shadow-[0_1px_2px_rgba(17,24,39,0.03)]',
-    ghost: 'text-[#316e4d] hover:bg-[#eaf3ee]',
+      'bg-white hover:bg-[#f4f8f5] text-[#141c18] border border-[#dce3df] hover:border-[#1f5d40]/50 shadow-[0_1px_2px_rgba(17,24,39,0.03)]',
+    ghost: 'text-[#1f5d40] hover:bg-[#eaf3ee]',
     danger: 'bg-[#FEF2F2] hover:bg-rose-100 text-[#DC2626] border border-[#FECACA]',
   }
   return (
@@ -59,12 +61,31 @@ export function Input({
   if (!label) return el
   return (
     <label className="block space-y-1.5">
-      <span className="block text-xs font-medium text-[#59665f]">{label}</span>
+      <span className="block text-[13.5px] font-medium text-[#59665f]">{label}</span>
       {el}
     </label>
   )
 }
 
+
+// Password field with a show/hide toggle. The caller supplies the field styling.
+export function PasswordInput({ className = '', ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false)
+  const Icon = visible ? EyeOff : Eye
+  return (
+    <span className="relative block">
+      <input {...props} type={visible ? 'text' : 'password'} className={`${className} !pr-12`} />
+      <button
+        type="button"
+        aria-label={visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+        onClick={() => setVisible((v) => !v)}
+        className="absolute inset-y-0 right-0 grid w-12 cursor-pointer place-items-center rounded-xl text-[#4b5a52] hover:text-[#141c18]"
+      >
+        <Icon size={20} aria-hidden />
+      </button>
+    </span>
+  )
+}
 
 export const fmtNum = (n: number | string | null | undefined) => {
   if (n === null || n === undefined || n === '') return ''
@@ -102,7 +123,7 @@ export function NumberInput({
   if (!label) return el
   return (
     <label className="block space-y-1.5">
-      <span className="block text-xs font-medium text-[#59665f]">{label}</span>
+      <span className="block text-[13.5px] font-medium text-[#59665f]">{label}</span>
       {el}
     </label>
   )
@@ -125,7 +146,7 @@ export function Select({
   if (!label) return el
   return (
     <label className="block space-y-1.5">
-      <span className="block text-xs font-medium text-[#59665f]">{label}</span>
+      <span className="block text-[13.5px] font-medium text-[#59665f]">{label}</span>
       {el}
     </label>
   )
@@ -142,36 +163,31 @@ export function Badge({
     brand: 'bg-[#DCFCE7] text-[#166534]',
     warn: 'bg-[#FEF3C7] text-[#92400E]',
     danger: 'bg-[#FEE2E2] text-[#B91C1C]',
-    neutral: 'bg-[#F1F5F3] text-[#4C5751]',
+    neutral: 'bg-[#e1e9e4] text-[#3f4d46]',
   }
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${tones[tone]}`}>
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[13px] font-semibold ${tones[tone]}`}>
       {children}
     </span>
   )
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   subtitle,
   action,
 }: {
-  eyebrow?: string
-  title: string
+  title: ReactNode
   subtitle?: string
   action?: ReactNode
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
       <div>
-        {eyebrow && (
-          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#316e4d] mb-0.5">{eyebrow}</p>
-        )}
-        <h1 className="text-[22px] font-bold tracking-tight text-[#141c18]">{title}</h1>
-        {subtitle && <p className="text-[12.5px] text-[#65716c] mt-0.5">{subtitle}</p>}
+        <h1 className="text-[25px] sm:text-[28px] leading-tight font-bold tracking-[-0.02em] text-[#141c18]">{title}</h1>
+        {subtitle && <p className="max-w-[75ch] text-[15px] text-[#4a5a51] mt-1">{subtitle}</p>}
       </div>
-      {action && <div className="shrink-0 flex items-center gap-2">{action}</div>}
+      {action && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>*]:max-w-full">{action}</div>}
     </div>
   )
 }
@@ -191,18 +207,18 @@ export function Panel({
 }) {
   return (
     <section
-      className={`bg-white border border-[#E3E8E5] rounded-2xl shadow-[0_2px_12px_rgba(17,24,39,0.035)] ${className}`}
+      className={`min-w-0 bg-white/80 border border-white rounded-[20px] shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] ${className}`}
     >
       {(title || action) && (
-        <div className="px-5 py-3.5 border-b border-[#EEF2EF] flex items-center justify-between gap-3">
+        <div className="px-4 py-3.5 sm:px-5 border-b border-[#EEF2EF] flex flex-wrap items-center justify-between gap-3">
           <div>
-            {title && <h2 className="text-[14.5px] font-bold tracking-tight text-[#141c18]">{title}</h2>}
-            {subtitle && <p className="text-[11.5px] text-[#65716c] mt-0.5">{subtitle}</p>}
+            {title && <h2 className="text-[17px] font-bold tracking-tight text-[#141c18]">{title}</h2>}
+            {subtitle && <p className="text-[14px] text-[#5d6b63] mt-0.5">{subtitle}</p>}
           </div>
-          {action}
+          {action && <div className="min-w-0 max-w-full max-sm:w-full">{action}</div>}
         </div>
       )}
-      <div className="p-5">{children}</div>
+      <div className="p-4 sm:p-5">{children}</div>
     </section>
   )
 }

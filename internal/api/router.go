@@ -63,6 +63,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/users", h.listUsers)
 			r.With(h.requireOwner).Post("/users", h.createTeacher)
 			r.With(h.requireOwner).Put("/users/{id}", h.updateTeacher)
+			r.With(h.requireOwner).Put("/users/{id}/password", h.resetUserPassword)
 			r.With(h.requireOwner).Post("/users/{id}/transfer-lessons", h.transferTeacherLessons)
 
 			// Students & Cycles
@@ -74,10 +75,13 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/cycles", h.listCycles)
 			r.With(h.requireOwner).Post("/cycles", h.createCycle)
 			r.With(h.requireOwner).Post("/cycles/with-invoice", h.createCycleWithInvoice)
-			r.With(h.requireOwner).Post("/wizard/register", h.wizardRegister)
+			r.With(h.requireStaff).Post("/wizard/register", h.wizardRegister)
 			r.With(h.requireOwner).Post("/cycles/{id}/pay", h.markCyclePaid)
 			r.With(h.requireStaff).Post("/cycles/{id}/renew", h.renewCycle)
 			r.With(h.requireStaff).Post("/cycles/{id}/status", h.updateCycleStatus)
+			r.With(h.requireOwner).Post("/cycles/{id}/refund-paid", h.markRefundPaid)
+			r.With(h.requireStaff).Get("/makeups", h.listMakeups)
+			r.With(h.requireStaff).Post("/makeups/{id}/schedule", h.scheduleMakeup)
 			r.With(h.requireStaff).Post("/cycles/{id}/transfer-class", h.transferCycleClass)
 			r.With(h.requireStaff).Post("/enrollments", h.enrollStudent)
 

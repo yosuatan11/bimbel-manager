@@ -580,10 +580,19 @@ func parentLinkDaysTx(ctx context.Context, tx *sql.Tx) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if st.LinkDays != nil && *st.LinkDays >= 1 {
+	if st.LinkDays != nil && *st.LinkDays >= 0 {
 		return *st.LinkDays, nil
 	}
 	return 7, nil
+}
+
+// parentLinkExpiry: 0 hari berarti tautan tidak kedaluwarsa; akses tetap bisa
+// dihentikan dengan mencabut atau mengganti tautan.
+func parentLinkExpiry(now time.Time, days int) string {
+	if days == 0 {
+		return "9999-12-31T00:00:00Z"
+	}
+	return now.Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
 }
 
 func ensureStudentExistsTx(ctx context.Context, tx *sql.Tx, studentID string) error {
@@ -612,7 +621,7 @@ func insertPermanentParentLinkTx(ctx context.Context, tx *sql.Tx, secret, studen
 	rawToken := permanentParentToken(secret, studentID, version)
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
-	expStr := now.Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
+	expStr := parentLinkExpiry(now, days)
 	id := newID()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO parent_links (id, student_id, token_hash, token_raw, version, expires_at, created_at)
@@ -670,7 +679,7 @@ func createParentLinkTx(ctx context.Context, tx *sql.Tx, actorID, studentID stri
 		if subtle.ConstantTimeCompare([]byte(hashToken(rawToken)), []byte(c.hash)) != 1 {
 			continue // legacy random-hash link, not permanent
 		}
-		expStr := time.Now().UTC().Add(time.Duration(days*24) * time.Hour).Format(time.RFC3339Nano)
+		expStr := parentLinkExpiry(time.Now().UTC(), days)
 		if _, err := tx.ExecContext(ctx, `UPDATE parent_links SET expires_at = ? WHERE id = ?`, expStr, c.id); err != nil {
 			return "", ParentLink{}, err
 		}
@@ -1050,6 +1059,12 @@ func (s *SQLiteStore) GetDashboardSummary(ctx context.Context, teacherID string)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reports WHERE status = 'SUBMITTED'`).Scan(&d.PendingReports)
 		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount), 0) FROM fees WHERE payout_id IS NULL`).Scan(&d.UnpaidFees)
 	}
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM makeups WHERE status = 'OPEN'`).Scan(&d.OpenMakeups)
+	if teacherID == "" {
+		makeups, err := s.ListOpenMakeups(ctx)
+		if err != nil {
+			return d, err
+		}
+		d.OpenMakeups = len(makeups)
+	}
 	return d, nil
 }

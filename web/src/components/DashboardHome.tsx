@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
-  Bell,
-  Calendar as CalendarIcon,
+  ArrowRight,
+  CalendarClock,
+  Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
-  DollarSign,
-  Download,
-  GraduationCap,
+  ClipboardCheck,
+  Clock,
+  FileText,
   Plus,
   Receipt,
-  Users,
+  RefreshCw,
+  Wallet,
+  type LucideIcon,
 } from 'lucide-react'
 import type {
   AuditEvent,
@@ -21,22 +23,25 @@ import type {
   Fee,
   Invoice,
   Lesson,
+  OpenMakeup,
   Report,
   Settings,
   Student,
   User,
 } from '../api'
-import { Badge, Button, fmtNum, Panel, WIB_TZ, wibDateKey, wibTodayYMD } from './ui'
+import { Button, fmtNum, WIB_TZ, wibDateKey, wibTodayYMD } from './ui'
 
 interface DashboardHomeProps {
   firstName: string
   isOwner: boolean
+  isStaff: boolean
   summary: DashboardSummary
   lessons: Lesson[]
   invoices: Invoice[]
   reports: Report[]
   students: Student[]
   cycles: Cycle[]
+  makeups: OpenMakeup[]
   auditEvents: AuditEvent[]
   settings?: Settings | null
   teachers?: User[]
@@ -44,36 +49,90 @@ interface DashboardHomeProps {
   fees?: Fee[]
   examScores?: ExamScore[]
   onNavigate: (tab: 'lessons' | 'invoices' | 'reports' | 'students' | 'fees' | 'packages', create?: boolean) => void
-  onNavigateSettings?: () => void
+  onNavigateSettings?: (sub: 'settings' | 'teachers') => void
   onOpenLesson: (id: string) => void
   onRegisterStudent?: () => void
+  onRenew: (cycle: Cycle) => void
+  onRemind: (invoice: Invoice) => void
 }
 
 const rp = (n: number) => 'Rp ' + fmtNum(n)
-const fmtCompactRp = (n: number) => {
-  const abs = Math.abs(n)
-  if (abs >= 1_000_000) return `Rp ${(n / 1_000_000).toFixed(1).replace('.', ',')}jt`
-  if (abs >= 1_000) return `Rp ${Math.round(n / 1_000)}rb`
-  return rp(n)
-}
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: WIB_TZ })
 const fmtDateShort = (iso: string) =>
-  new Date(iso).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: WIB_TZ })
-const reportStatusLabel = (st: Report['status']) =>
-  st === 'APPROVED' ? 'Disetujui' : st === 'SUBMITTED' ? 'Menunggu Review' : st === 'REVISION' ? 'Perlu Revisi' : 'Draft'
+  new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', timeZone: WIB_TZ })
+const fmtDayDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: WIB_TZ })
 const lessonStatusLabel = (st: Lesson['status']) =>
   st === 'COMPLETED' ? 'Selesai' : st === 'CANCELLED' ? 'Dibatalkan' : 'Terjadwal'
+
+const greeting = () => {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: WIB_TZ }).format(new Date()),
+  )
+  return hour >= 4 && hour < 11 ? 'pagi' : hour >= 11 && hour < 15 ? 'siang' : hour >= 15 && hour < 18 ? 'sore' : 'malam'
+}
+
+/** Selisih hari kalender (WIB) dari hari ini; negatif berarti sudah lewat. */
+const daysFromToday = (iso: string) =>
+  Math.round((Date.parse(wibDateKey(iso)) - Date.parse(wibTodayYMD())) / 86400000)
+
+/** Tagihan belum lunas yang sudah lewat atau jatuh tempo dalam 7 hari, paling mendesak dulu. */
+export const invoicesToChase = (invoices: Invoice[]) =>
+  invoices
+    .filter((i) => i.status === 'UNPAID' && daysFromToday(i.dueDate) <= 7)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+
+/** Sesi yang sudah mulai tapi belum diabsen, atau punya absen tertahan yang kini bisa dilengkapi. */
+const needsAttendance = (l: Lesson) =>
+  (l.status === 'SCHEDULED' && new Date(l.startsAt).getTime() <= Date.now()) || (l.status !== 'CANCELLED' && !!l.heldCount)
+
+export const attendanceDueLessons = (lessons: Lesson[]) =>
+  lessons.filter(needsAttendance).sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+
+const dueLabel = (dueDate: string) => {
+  const d = daysFromToday(dueDate)
+  if (d < 0) return `lewat ${fmtNum(-d)} hari`
+  if (d === 0) return 'jatuh tempo hari ini'
+  if (d === 1) return 'jatuh tempo besok'
+  return `jatuh tempo ${fmtDateShort(dueDate)}`
+}
+
+const cyclesToRenew = (cycles: Cycle[]) =>
+  cycles
+    .filter(
+      (c) =>
+        (c.status || 'ACTIVE') === 'ACTIVE' &&
+        c.paidAt &&
+        c.paymentMethod !== 'TRIAL' &&
+        c.total > 1 &&
+        c.total - c.usedSlots <= 2 &&
+        // Sudah diperpanjang: ada paket aktif lain di kelas/les yang sama.
+        !cycles.some(
+          (o) =>
+            o.id !== c.id &&
+            o.studentId === c.studentId &&
+            (o.status || 'ACTIVE') === 'ACTIVE' &&
+            (c.classId ? o.classId === c.classId : !o.classId && o.name === c.name) &&
+            o.total - o.usedSlots > c.total - c.usedSlots,
+        ),
+    )
+    .sort((a, b) => a.total - a.usedSlots - (b.total - b.usedSlots))
+
+const LIST_LIMIT = 3
+const CARD_LIMIT = 7
 
 export function DashboardHome({
   firstName,
   isOwner,
+  isStaff,
   summary,
   lessons,
   invoices,
   reports,
   students,
   cycles,
+  makeups,
   auditEvents,
   settings,
   teachers = [],
@@ -84,20 +143,16 @@ export function DashboardHome({
   onNavigateSettings,
   onOpenLesson,
   onRegisterStudent,
+  onRenew,
+  onRemind,
 }: DashboardHomeProps) {
   const todayKey = wibTodayYMD()
+  const nowMs = Date.now()
   const [calMonth, setCalMonth] = useState(() => {
     const [y, m] = todayKey.split('-').map(Number)
     return new Date(y, m - 1, 1)
   })
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
-
-  const unpaidInvoices = useMemo(() => invoices.filter((i) => i.status === 'UNPAID'), [invoices])
-  const paidInvoices = useMemo(() => invoices.filter((i) => i.status === 'PAID'), [invoices])
-  const unpaidTotal = useMemo(() => unpaidInvoices.reduce((a, b) => a + b.amount, 0), [unpaidInvoices])
-  const paidIncomeTotal = useMemo(() => paidInvoices.reduce((a, b) => a + b.amount, 0), [paidInvoices])
-  const paidFeesTotal = useMemo(() => fees.filter((f) => f.payoutId).reduce((a, b) => a + b.amount, 0), [fees])
-  const unpaidFeesTotal = useMemo(() => fees.filter((f) => !f.payoutId).reduce((a, b) => a + b.amount, 0), [fees])
 
   const setupSteps = useMemo(() => {
     if (!isOwner) return []
@@ -105,12 +160,12 @@ export function DashboardHome({
       {
         label: 'Atur honor nominal & No. WhatsApp Admin',
         done: Boolean(settings && (settings.groupFee > 0 || settings.privateFee > 0) && settings.adminWhatsapp),
-        action: () => onNavigateSettings?.(),
+        action: () => onNavigateSettings?.('settings'),
       },
       {
         label: 'Tambahkan minimal 1 guru aktif',
         done: teachers.some((t) => t.role === 'TEACHER' && t.active),
-        action: () => onNavigateSettings?.(),
+        action: () => onNavigateSettings?.('teachers'),
       },
       {
         label: 'Buat minimal 1 kelas kelompok aktif',
@@ -146,15 +201,13 @@ export function DashboardHome({
     })
     return alerts
   }, [isOwner, examScores])
-  const pendingReports = useMemo(() => reports.filter((r) => r.status === 'SUBMITTED'), [reports])
-  const upcomingLessons = useMemo(
+  const sortedLessons = useMemo(
     () =>
       lessons
-        .filter((l) => l.status === 'SCHEDULED')
+        .filter((l) => l.status !== 'CANCELLED')
         .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()),
     [lessons],
   )
-
   const lessonDaysSet = useMemo(() => {
     const set = new Set<string>()
     for (const l of lessons) {
@@ -178,628 +231,650 @@ export function DashboardHome({
     return cells
   }, [calMonth])
 
-  const filteredSchedule = useMemo(() => {
-    if (!selectedDay) return upcomingLessons.slice(0, 4)
-    return lessons.filter((l) => wibDateKey(l.startsAt) === selectedDay)
-  }, [selectedDay, upcomingLessons, lessons])
+  const started = (l: Lesson) => new Date(l.startsAt).getTime() <= nowMs
+  const attendanceDue = attendanceDueLessons(lessons)
+  const todayRest = sortedLessons.filter((l) => wibDateKey(l.startsAt) === todayKey && !needsAttendance(l))
+  const sessionCards = [
+    ...attendanceDue,
+    ...todayRest.filter((l) => l.status === 'SCHEDULED'),
+    ...todayRest.filter((l) => l.status === 'COMPLETED'),
+  ]
+  const hasOlderDue = attendanceDue.some((l) => wibDateKey(l.startsAt) !== todayKey)
+  const nextLesson = sortedLessons.find((l) => l.status === 'SCHEDULED' && !started(l))
 
-  const totalInvCount = unpaidInvoices.length + paidInvoices.length
-  const paidPct = totalInvCount > 0 ? Math.round((paidInvoices.length / totalInvCount) * 100) : 0
-  const approvedReportsCount = useMemo(() => reports.filter((r) => r.status === 'APPROVED').length, [reports])
-  const reportPct = reports.length > 0 ? Math.round((approvedReportsCount / reports.length) * 100) : 0
-  const activePct = isOwner ? paidPct : reportPct
-  const ringCircumference = 2 * Math.PI * 34
-  const ringOffset = ringCircumference * (1 - activePct / 100)
+  const pendingReports = reports.filter((r) => r.status === 'SUBMITTED')
+  const draftReports = reports.filter((r) => r.status === 'DRAFT' || r.status === 'REVISION')
+  const approvedReports = reports.filter((r) => r.status === 'APPROVED')
+  const chase = isOwner ? invoicesToChase(invoices) : []
+  const renewals = cyclesToRenew(cycles)
 
-  const draftReports = useMemo(
-    () => reports.filter((r) => r.status === 'DRAFT' || r.status === 'REVISION'),
-    [reports],
-  )
-  const nowMs = Date.now()
-  const dueLessons = useMemo(
-    () => upcomingLessons.filter((l) => wibDateKey(l.startsAt) <= todayKey).slice(0, 5),
-    [upcomingLessons, todayKey],
-  )
-  const overdueLessonCount = upcomingLessons.filter((l) => new Date(l.startsAt).getTime() <= nowMs).length
-  const dueInvoices = useMemo(
-    () =>
-      isOwner
-        ? unpaidInvoices
-            .filter((i) => new Date(i.dueDate).getTime() <= Date.now() + 7 * 86400000)
-            .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-            .slice(0, 3)
-        : [],
-    [isOwner, unpaidInvoices],
-  )
-  const lowCycles = useMemo(
-    () =>
-      cycles
-        .filter((c) => c.paidAt && c.state !== 'COMPLETED' && c.total - c.usedSlots >= 1 && c.total - c.usedSlots <= 2)
-        .sort((a, b) => a.total - a.usedSlots - (b.total - b.usedSlots))
-        .slice(0, 5),
-    [cycles],
-  )
-  const actionCount =
-    overdueLessonCount +
-    draftReports.length +
-    lowCycles.length +
-    (isOwner ? pendingReports.length + dueInvoices.length : 0)
+  const openLesson = onOpenLesson
+
+  const attendanceTile: Tile = {
+    count: attendanceDue.length,
+    label: 'sesi belum diabsen',
+    icon: ClipboardCheck,
+    urgent: true,
+    onClick: () => (attendanceDue[0] ? openLesson(attendanceDue[0].id) : onNavigate('lessons')),
+  }
+  const reviewTile: Tile = {
+    count: pendingReports.length,
+    label: 'laporan menunggu review',
+    icon: FileText,
+    onClick: () => onNavigate('reports'),
+  }
+  const makeupTile: Tile = {
+    count: makeups.length,
+    label: 'siswa perlu sesi pengganti',
+    icon: CalendarClock,
+    onClick: () => onNavigate('lessons'),
+  }
+  const tiles: Tile[] = isOwner
+    ? [
+        attendanceTile,
+        reviewTile,
+        {
+          count: chase.length,
+          label: 'tagihan perlu ditagih',
+          icon: Receipt,
+          urgent: true,
+          onClick: () => onNavigate('invoices'),
+        },
+        makeupTile,
+      ]
+    : isStaff
+      ? [
+          attendanceTile,
+          reviewTile,
+          {
+            count: renewals.length,
+            label: 'paket perlu diperpanjang',
+            icon: RefreshCw,
+            urgent: true,
+            onClick: () => onNavigate('students'),
+          },
+          makeupTile,
+        ]
+      : [
+          attendanceTile,
+          {
+            count: draftReports.length,
+            label: 'laporan perlu dikerjakan',
+            icon: FileText,
+            urgent: true,
+            onClick: () => onNavigate('reports'),
+          },
+          {
+            count: pendingReports.length,
+            label: 'laporan menunggu pemilik',
+            icon: Clock,
+            onClick: () => onNavigate('reports'),
+          },
+          {
+            count: rp(summary.unpaidFees),
+            label: 'honor belum dibayar',
+            icon: Wallet,
+            onClick: () => onNavigate('fees'),
+          },
+        ]
+
+  const daySchedule = selectedDay
+    ? sortedLessons.filter((l) => wibDateKey(l.startsAt) === selectedDay)
+    : sortedLessons
+        .filter((l) => l.status === 'SCHEDULED' && !started(l) && wibDateKey(l.startsAt) !== todayKey)
+        .slice(0, 3)
+
+  const setupDone = setupSteps.filter((st) => st.done).length
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-      {/* LEFT / MAIN COLUMN (8 cols on xl) */}
-      <div className="xl:col-span-8 space-y-5">
-        {/* Hero Welcome Banner */}
-        <div className="rounded-2xl border border-[#CFE0D5] bg-gradient-to-br from-[#EAF3EE] via-[#F4F8F5] to-white p-5 sm:p-6 shadow-[0_2px_12px_rgba(49,110,77,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/80 border border-[#D4E4DA] text-[11px] font-semibold text-[#316e4d]">
-              Operasional Bimbel Agape
-            </span>
-            <h1 className="text-[22px] sm:text-[25px] font-bold tracking-tight text-[#141c18]">
-              Selamat datang, {firstName}!
-            </h1>
-            <p className="text-[13px] text-[#4C5751] leading-relaxed">
-              Ada <b className="text-[#141c18]">{fmtNum(summary.scheduledLessons)} sesi terjadwal</b> dan{' '}
-              <b className="text-[#316e4d]">{fmtNum(actionCount)} item perlu tindakan</b> hari ini.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isOwner ? (
-              <>
-                {onRegisterStudent && (
-                  <Button onClick={onRegisterStudent}>
-                    <GraduationCap size={15} /> Daftar Siswa
-                  </Button>
-                )}
-                <Button variant="secondary" onClick={() => onNavigate('lessons', true)}>
-                  <Plus size={15} /> Jadwal Baru
-                </Button>
-                <Button variant="secondary" onClick={() => onNavigate('invoices', true)}>
-                  <Receipt size={14} /> Buat Tagihan
-                </Button>
-              </>
-            ) : (
-              <Button onClick={() => onNavigate('lessons')}>
-                <CalendarIcon size={15} /> Lihat Jadwal
-              </Button>
-            )}
-          </div>
+    <div className="space-y-7 text-[14.5px] text-[#17231d]">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <div>
+          <h1 className="text-[25px] font-bold leading-tight tracking-[-0.02em] sm:text-[28px]">
+            Selamat {greeting()}, {firstName}
+          </h1>
+          <p className="mt-1 text-[#4a5a51]">
+            {new Date().toLocaleDateString('id-ID', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+              timeZone: WIB_TZ,
+            })}
+            {' · '}
+            {fmtNum(summary.activeStudents)} siswa aktif · {fmtNum(summary.scheduledLessons)} sesi terjadwal
+          </p>
         </div>
-
-        {/* Checklist Setup Awal (hilang otomatis bila lengkap) */}
-        {isOwner && setupSteps.some((st) => !st.done) && (
-          <Panel title="Setup Awal Bimbel">
-            <div className="grid sm:grid-cols-2 gap-2">
-              {setupSteps.map((st, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={st.action}
-                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left text-xs cursor-pointer ${
-                    st.done
-                      ? 'bg-[#eaf3ee] border-[#c4decb] text-[#1f5136]'
-                      : 'bg-[#F8FAF9] border-[#E3E8E5] text-[#141c18] hover:border-[#316e4d]'
-                  }`}
-                >
-                  <span className={st.done ? 'line-through opacity-80' : 'font-semibold'}>
-                    {idx + 1}. {st.label}
-                  </span>
-                  <Badge tone={st.done ? 'brand' : 'warn'}>{st.done ? 'Selesai' : 'Atur'}</Badge>
-                </button>
-              ))}
-            </div>
-          </Panel>
+        {isStaff && onRegisterStudent && (
+          <Button className="self-start xl:self-auto" onClick={onRegisterStudent}>
+            <Plus size={17} /> Daftar Siswa
+          </Button>
         )}
-
-        {/* Ringkasan Keuangan Owner */}
-        {isOwner && (
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Pemasukan Lunas</p>
-              <p className="text-lg font-bold text-[#316e4d] tabular mt-1">{rp(paidIncomeTotal)}</p>
-            </div>
-            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Honor Sudah Dibayar</p>
-              <p className="text-lg font-bold text-[#141c18] tabular mt-1">{rp(paidFeesTotal)}</p>
-            </div>
-            <div className="bg-white rounded-2xl border border-[#E3E8E5] p-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#65716c]">Honor Siap Dibayar</p>
-              <p className="text-lg font-bold text-[#B45309] tabular mt-1">{rp(unpaidFeesTotal)}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Perhatian Nilai Ujian Turun Berturut-turut */}
-        {isOwner && droppingScores.length > 0 && (
-          <Panel title="Perhatian: Nilai Ujian Turun Berturut-turut">
-            <div className="divide-y divide-[#EEF2EF]">
-              {droppingScores.map((d, i) => (
-                <div key={i} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between text-xs">
-                  <span>
-                    <b>{d.studentName}</b> · {d.subject}
-                  </span>
-                  <span className="text-[#B91C1C] font-semibold tabular">{d.scores.join(' → ')}</span>
-                </div>
-              ))}
-            </div>
-          </Panel>
-        )}
-
-        {/* Perlu Tindakan: tugas hari ini dengan aksi langsung */}
-        <Panel title="Perlu Tindakan">
-          {dueLessons.length === 0 &&
-          draftReports.length === 0 &&
-          lowCycles.length === 0 &&
-          (!isOwner || (pendingReports.length === 0 && dueInvoices.length === 0)) &&
-          (isOwner || pendingReports.length === 0) ? (
-            <p className="text-[13px] text-[#65716c]">
-              Semua beres — tidak ada sesi yang menunggu absen, laporan yang perlu dikerjakan, atau tagihan yang
-              segera jatuh tempo.
-            </p>
-          ) : (
-            <div className="divide-y divide-[#EEF2EF]">
-              {dueLessons.map((l) => {
-                const started = new Date(l.startsAt).getTime() <= nowMs
-                return (
-                  <div key={l.id} className="py-2.5 first:pt-0 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[13.5px] font-semibold truncate">{l.title}</p>
-                      <p className="text-xs text-[#65716c] tabular">
-                        {fmtDateShort(l.startsAt)} · {fmtTime(l.startsAt)} WIB · {l.teacherName || ''} ·{' '}
-                        {started ? 'menunggu absen & laporan' : 'terjadwal hari ini'}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant={started ? 'primary' : 'secondary'}
-                      onClick={() => {
-                        onNavigate('lessons')
-                        onOpenLesson(l.id)
-                      }}
-                    >
-                      {started ? 'Absen & Laporan' : 'Lihat Sesi'}
-                    </Button>
-                  </div>
-                )
-              })}
-              {draftReports.length > 0 && (
-                <div className="py-2.5 flex items-center justify-between gap-3">
-                  <p className="text-[13.5px]">
-                    <b>{fmtNum(draftReports.length)} laporan</b> draft/perlu revisi menunggu dikerjakan
-                  </p>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigate('reports')}>
-                    Kerjakan
-                  </Button>
-                </div>
-              )}
-              {pendingReports.length > 0 && (
-                <div className="py-2.5 flex items-center justify-between gap-3">
-                  <p className="text-[13.5px]">
-                    <b>{fmtNum(pendingReports.length)} laporan</b>{' '}
-                    {isOwner ? 'menunggu review Anda' : 'menunggu review pemilik'}
-                  </p>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigate('reports')}>
-                    {isOwner ? 'Review' : 'Lihat Laporan'}
-                  </Button>
-                </div>
-              )}
-              {lowCycles.map((c) => (
-                <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-semibold truncate">
-                      Paket {c.studentName} hampir habis
-                    </p>
-                    <p className="text-xs text-[#65716c]">
-                      {c.name} · sisa {fmtNum(c.total - c.usedSlots)} pertemuan
-                    </p>
-                  </div>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigate('students')}>
-                    Lihat Paket
-                  </Button>
-                </div>
-              ))}
-              {dueInvoices.map((i) => (
-                <div key={i.id} className="py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-semibold truncate">
-                      Tagihan {i.studentName} · {rp(i.amount)}
-                    </p>
-                    <p className="text-xs text-[#65716c] tabular">Jatuh tempo {fmtDateShort(i.dueDate)}</p>
-                  </div>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigate('invoices')}>
-                    Lihat Tagihan
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-
-        {/* 4 KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <Kpi
-            label="Jadwal Terbuka"
-            value={fmtNum(summary.scheduledLessons)}
-            sub={`${fmtNum(summary.openMakeups)} hak pengganti`}
-            icon={<CalendarIcon size={15} />}
-            iconBg="bg-[#EAF3EE] text-[#316e4d]"
-            onClick={() => onNavigate('lessons')}
-          />
-          <Kpi
-            label="Siswa Aktif"
-            value={fmtNum(summary.activeStudents)}
-            sub={isOwner ? `${cycles.filter((c) => c.paidAt).length} siklus aktif` : 'Siswa bimbingan Anda'}
-            icon={<Users size={15} />}
-            iconBg="bg-[#DCFCE7] text-[#15803D]"
-            onClick={() => onNavigate('students')}
-          />
-          <Kpi
-            label={isOwner ? 'Tagihan Terbuka' : 'Perlu Review'}
-            value={isOwner ? fmtCompactRp(unpaidTotal) : fmtNum(pendingReports.length)}
-            sub={isOwner ? `${unpaidInvoices.length} belum lunas` : 'Laporan diajukan'}
-            icon={<Receipt size={15} />}
-            iconBg="bg-[#FEF3C7] text-[#B45309]"
-            onClick={() => onNavigate(isOwner ? 'invoices' : 'reports')}
-          />
-          <Kpi
-            label="Honor Terbuka"
-            value={fmtCompactRp(summary.unpaidFees)}
-            sub={`${fmtNum(summary.pendingReports)} lap. menunggu`}
-            icon={<DollarSign size={15} />}
-            iconBg="bg-[#E0F2FE] text-[#0369A1]"
-            onClick={() => onNavigate('fees')}
-          />
-        </div>
-
-        {/* Quick Links Strip */}
-        <div className="bg-white border border-[#E3E8E5] rounded-2xl p-4 shadow-[0_2px_12px_rgba(17,24,39,0.035)]">
-          <div className="text-[12px] font-bold uppercase tracking-wider text-[#65716c] mb-3">Pintasan Cepat</div>
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
-            <QuickTile icon={<CalendarIcon size={17} />} label="Jadwal" onClick={() => onNavigate('lessons')} />
-            <QuickTile icon={<ClipboardList size={17} />} label="Laporan" onClick={() => onNavigate('reports')} />
-            <QuickTile icon={<GraduationCap size={17} />} label="Siswa" onClick={() => onNavigate('students')} />
-            {isOwner && (
-              <QuickTile icon={<Receipt size={17} />} label="Tagihan" onClick={() => onNavigate('invoices')} />
-            )}
-            <QuickTile icon={<DollarSign size={17} />} label="Honor Guru" onClick={() => onNavigate('fees')} />
-            {isOwner ? (
-              <a
-                href="/api/backup"
-                className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-[#E3E8E5] bg-[#F8FAF9] hover:border-[#316e4d] hover:bg-[#EAF3EE]/60 text-[#141c18] text-[12px] font-semibold transition-colors no-underline"
-              >
-                <span className="text-[#316e4d]">
-                  <Download size={17} />
-                </span>
-                <span>Backup DB</span>
-              </a>
-            ) : (
-              <QuickTile icon={<Users size={17} />} label="Kelas" onClick={() => onNavigate('packages')} />
-            )}
-          </div>
-        </div>
-
-        {/* Bottom 2-Column Data Widgets */}
-        <div className="grid md:grid-cols-2 gap-4">
-          {/* Ringkasan Tagihan (Owner) / Status Laporan (Guru) */}
-          <Panel
-            title={isOwner ? 'Status Pembayaran Paket' : 'Status Laporan Saya'}
-            subtitle={isOwner ? 'Proporsi tagihan lunas vs belum lunas' : 'Proporsi laporan disetujui vs proses'}
-            action={
-              <Button size="sm" variant="ghost" onClick={() => onNavigate(isOwner ? 'invoices' : 'reports')}>
-                {isOwner ? 'Kelola' : 'Lihat'}
-              </Button>
-            }
-          >
-            <div className="flex items-center gap-5">
-              <div className="relative w-24 h-24 shrink-0">
-                <svg viewBox="0 0 84 84" className="w-24 h-24 -rotate-90">
-                  <circle cx="42" cy="42" r="34" fill="none" stroke="#E8ECEA" strokeWidth="8" />
-                  <circle
-                    cx="42"
-                    cy="42"
-                    r="34"
-                    fill="none"
-                    strokeWidth="8"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-[17px] font-bold tabular text-[#141c18]">
-                    {(isOwner ? totalInvCount : reports.length) > 0 ? `${activePct}%` : '—'}
-                  </span>
-                  <span className="text-[10px] text-[#65716c]">{isOwner ? 'Lunas' : 'Disetujui'}</span>
-                </div>
-              </div>
-              {isOwner ? (
-                <div className="flex-1 space-y-2 text-[12.5px]">
-                  <div className="flex justify-between">
-                    <span className="text-[#65716c]">Tagihan Lunas</span>
-                    <span className="font-semibold tabular text-[#141c18]">{fmtNum(paidInvoices.length)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#65716c]">Belum Lunas</span>
-                    <span className="font-semibold tabular text-[#B45309]">{fmtNum(unpaidInvoices.length)}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-[#EEF2EF] pt-1.5">
-                    <span className="text-[#65716c]">Total Siklus</span>
-                    <span className="font-semibold tabular text-[#316e4d]">{fmtNum(cycles.length)}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex-1 space-y-2 text-[12.5px]">
-                  <div className="flex justify-between">
-                    <span className="text-[#65716c]">Disetujui</span>
-                    <span className="font-semibold tabular text-[#316e4d]">{approvedReportsCount}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#65716c]">Menunggu Review</span>
-                    <span className="font-semibold tabular text-[#B45309]">{fmtNum(pendingReports.length)}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-[#EEF2EF] pt-1.5">
-                    <span className="text-[#65716c]">Total Laporan</span>
-                    <span className="font-semibold tabular text-[#141c18]">{fmtNum(reports.length)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </Panel>
-
-          {/* Aktivitas Terbaru (Owner) / Laporan Terbaru (Guru) */}
-          <Panel
-            title={isOwner ? 'Aktivitas Terbaru' : 'Laporan Terbaru'}
-            subtitle={isOwner ? 'Perubahan terakhir pada sistem' : 'Riwayat laporan sesi Anda'}
-            action={
-              <Button size="sm" variant="ghost" onClick={() => onNavigate('reports')}>
-                Laporan
-              </Button>
-            }
-          >
-            {isOwner ? (
-              auditEvents.length === 0 ? (
-                <p className="text-[13px] text-[#65716c]">Belum ada aktivitas tercatat.</p>
-              ) : (
-                <div className="divide-y divide-[#EEF2EF]">
-                  {auditEvents.slice(0, 4).map((a) => (
-                    <div key={a.id} className="py-2 first:pt-0 last:pb-0 flex items-start justify-between gap-2 text-[12px]">
-                      <span className="text-[#334139]">
-                        <b className="text-[#141c18]">{a.actorName}</b> · {a.detail}
-                      </span>
-                      <span className="text-[#65716c] tabular shrink-0">{fmtDateShort(a.createdAt)}</span>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : reports.length === 0 ? (
-              <p className="text-[13px] text-[#65716c]">Belum ada laporan yang dibuat.</p>
-            ) : (
-              <div className="divide-y divide-[#EEF2EF]">
-                {reports.slice(0, 4).map((r) => (
-                  <div key={r.id} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-[12px]">
-                    <span className="text-[#334139] truncate">
-                      <b className="text-[#141c18]">{r.studentName}</b> · {r.lessonTitle}
-                    </span>
-                    <Badge tone={r.status === 'APPROVED' ? 'brand' : 'warn'}>{reportStatusLabel(r.status)}</Badge>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
-        </div>
       </div>
 
-      {/* RIGHT RAIL (4 cols on xl): Mini Calendar + Schedule + Smart Reminders */}
-      <div className="xl:col-span-4 space-y-4">
-        {/* Mini Calendar + Schedule */}
-        <Panel
-          title={calMonth.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
-          action={
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Bulan sebelumnya"
-                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
-                className="p-1.5 rounded-lg hover:bg-[#F4F8F5] text-[#59665f] cursor-pointer"
+      {isOwner && setupDone < setupSteps.length && (
+        <Card title="Siapkan bimbel" aside={`${setupDone} dari ${setupSteps.length} selesai`}>
+          {setupSteps.map((st) => (
+            <button
+              key={st.label}
+              type="button"
+              onClick={st.action}
+              className="flex min-h-[56px] w-full cursor-pointer items-center gap-3.5 border-t border-[#e9eeea] px-5 py-3 text-left hover:bg-[#f7faf8]"
+            >
+              <span
+                className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${
+                  st.done ? 'bg-[#1f5d40] text-white' : 'border-2 border-[#9aaba1]'
+                }`}
               >
-                <ChevronLeft size={15} />
-              </button>
-              <button
-                type="button"
-                aria-label="Bulan berikutnya"
-                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}
-                className="p-1.5 rounded-lg hover:bg-[#F4F8F5] text-[#59665f] cursor-pointer"
+                {st.done && <Check size={14} strokeWidth={3} aria-label="Selesai" />}
+              </span>
+              <span className={st.done ? 'text-[#5d6b63]' : 'font-semibold'}>{st.label}</span>
+              {!st.done && <ArrowRight size={17} className="ml-auto shrink-0 text-[#1f5d40]" aria-hidden />}
+            </button>
+          ))}
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        {tiles.map((t) => {
+          const active = t.count !== 0
+          const Icon = t.icon
+          return (
+            <button
+              key={t.label}
+              type="button"
+              onClick={t.onClick}
+              className="flex cursor-pointer flex-col items-start gap-3 p-4 text-left sm:flex-row sm:items-center sm:gap-4 sm:p-5 rounded-[20px] border border-white bg-white/80 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] transition-[background-color,box-shadow] hover:bg-white hover:shadow-[0_0_0_1px_rgba(31,93,64,0.22),0_10px_28px_rgba(23,64,44,0.1)]"
+            >
+              <span
+                className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${
+                  !active
+                    ? 'bg-[#eaf0ec] text-[#5d6b63]'
+                    : t.urgent
+                      ? 'bg-[#fbe3c4] text-[#8a470a]'
+                      : 'bg-[#dbeae1] text-[#17513a]'
+                }`}
               >
-                <ChevronRight size={15} />
-              </button>
-            </div>
-          }
-        >
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#65716c] mb-1.5">
-            {['MIN', 'SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB'].map((d) => (
-              <div key={d} className="py-1">
-                {d}
-              </div>
+                <Icon size={22} aria-hidden />
+              </span>
+              <span className="min-w-0">
+                <span
+                  className={`block font-bold leading-tight tracking-[-0.03em] ${
+                    typeof t.count === 'string' ? 'text-[20px] sm:text-[24px]' : 'text-[28px]'
+                  } ${active ? '' : 'text-[#5d6b63]'}`}
+                >
+                  {typeof t.count === 'number' ? fmtNum(t.count) : t.count}
+                </span>
+                <span className="block leading-snug text-[#46544c]">{t.label}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      <section>
+        <div className="mb-3.5 flex items-center justify-between gap-3">
+          <h2 className="text-[18px] font-bold tracking-tight">
+            {hasOlderDue ? 'Belum diabsen dan sesi hari ini' : 'Sesi hari ini'}
+          </h2>
+          <TextLink onClick={() => onNavigate('lessons')}>Buka jadwal</TextLink>
+        </div>
+        {sessionCards.length === 0 ? (
+          <div className="rounded-[20px] border border-white bg-white/80 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] px-5 py-6 text-[#5d6b63]">
+            Tidak ada sesi hari ini.
+            {nextLesson && (
+              <>
+                {' '}
+                Berikutnya <b className="font-semibold text-[#17231d]">{nextLesson.title}</b>,{' '}
+                {fmtDayDate(nextLesson.startsAt)} pukul {fmtTime(nextLesson.startsAt)}.
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {sessionCards.slice(0, CARD_LIMIT).map((l, i) => (
+              <SessionCard
+                key={l.id}
+                lesson={l}
+                nowMs={nowMs}
+                isToday={wibDateKey(l.startsAt) === todayKey}
+                highlight={i === 0 && needsAttendance(l)}
+                due={needsAttendance(l)}
+                showTeacher={isStaff}
+                onOpen={() => openLesson(l.id)}
+              />
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-1 text-center text-[12px] tabular">
-            {calendarCells.map((c) => {
-              if (!c.day) return <div key={c.key} />
-              const isToday = c.key === todayKey
-              const isSelected = c.key === selectedDay
-              const hasLesson = lessonDaysSet.has(c.key)
-              return (
-                <button
-                  key={c.key}
-                  type="button"
-                  onClick={() => setSelectedDay(isSelected ? null : c.key)}
-                  className={`relative h-8 rounded-lg flex flex-col items-center justify-center font-medium transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#316e4d] text-white font-bold'
-                      : isToday
-                      ? 'bg-[#EAF3EE] text-[#316e4d] font-bold'
-                      : 'hover:bg-[#F4F8F5] text-[#141c18]'
-                  }`}
-                >
-                  <span>{c.day}</span>
-                  {hasLesson && (
-                    <span
-                      className={`w-1 h-1 rounded-full mt-0.5 ${isSelected ? 'bg-white' : 'bg-[#316e4d]'}`}
-                    />
-                  )}
-                </button>
-              )
-            })}
-          </div>
+        )}
+        {sessionCards.length > CARD_LIMIT && (
+          <p className="mt-3 text-[#5d6b63]">{fmtNum(sessionCards.length - CARD_LIMIT)} sesi lain ada di Jadwal.</p>
+        )}
+      </section>
 
-          <div className="mt-4 pt-4 border-t border-[#EEF2EF]">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-[12.5px] font-bold text-[#141c18]">
-                {selectedDay ? `Jadwal ${selectedDay}` : 'Jadwal Mendatang'}
-              </span>
-              {selectedDay && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedDay(null)}
-                  className="text-[11px] font-semibold text-[#316e4d] hover:underline cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="min-w-0 space-y-5">
+        <Card title="Paket perlu diperpanjang" more={renewals.length - LIST_LIMIT} onMore={() => onNavigate('students')}>
+          {renewals.length === 0 && <Empty>Belum ada paket yang hampir habis.</Empty>}
+          {renewals.slice(0, LIST_LIMIT).map((c) => {
+            const left = c.total - c.usedSlots
+            return (
+              <Row
+                key={c.id}
+                name={c.studentName || 'Siswa'}
+                detail={
+                  <>
+                    {c.name},{' '}
+                    <Warn on={left <= 1}>{left <= 0 ? 'paket habis' : `sisa ${fmtNum(left)} pertemuan`}</Warn>
+                  </>
+                }
+                action={
+                  isStaff && (
+                    <TextLink onClick={() => onRenew(c)}>Perpanjang</TextLink>
+                  )
+                }
+              />
+            )
+          })}
+        </Card>
+        {isOwner && droppingScores.length > 0 && (
+          <Card title="Nilai turun berturut-turut">
+            {droppingScores.map((d) => (
+              <Row
+                key={`${d.studentName}-${d.subject}`}
+                name={d.studentName}
+                detail={d.subject}
+                action={<span className="tabular font-semibold text-[#a32a20]">{d.scores.join(' → ')}</span>}
+              />
+            ))}
+          </Card>
+        )}
+        {isOwner && (
+          <>
+            <MoneyCard invoices={invoices} cycles={cycles} fees={fees} />
+            <Card title="Aktivitas terbaru">
+              {auditEvents.length === 0 && <Empty>Belum ada aktivitas tercatat.</Empty>}
+              {auditEvents.slice(0, 5).map((a) => (
+                <div key={a.id} className="flex items-start justify-between gap-4 border-t border-[#e9eeea] px-5 py-2.5 text-[14px]">
+                  <span className="min-w-0 break-words">
+                    <b className="font-semibold">{a.actorName}</b> <span className="text-[#46544c]">{a.detail}</span>
+                  </span>
+                  <span className="tabular shrink-0 text-[13.5px] text-[#5d6b63]">{fmtDateShort(a.createdAt)}</span>
+                </div>
+              ))}
+            </Card>
+          </>
+        )}
+        </div>
+        <div className="min-w-0 space-y-5">
+        {isOwner ? (
+          <Card title="Tagihan jatuh tempo" more={chase.length - LIST_LIMIT} onMore={() => onNavigate('invoices')}>
+            {chase.length === 0 && <Empty>Tidak ada tagihan yang jatuh tempo minggu ini.</Empty>}
+            {chase.slice(0, LIST_LIMIT).map((i) => (
+              <Row
+                key={i.id}
+                name={i.studentName || 'Siswa'}
+                detail={
+                  <>
+                    {rp(i.amount)}, <Warn on={daysFromToday(i.dueDate) < 0}>{dueLabel(i.dueDate)}</Warn>
+                  </>
+                }
+                action={
+                  i.guardianPhone ? (
+                    <TextLink onClick={() => onRemind(i)}>Ingatkan Wali</TextLink>
+                  ) : (
+                    <span className="text-[13.5px] text-[#5d6b63]">No. HP wali kosong</span>
+                  )
+                }
+              />
+            ))}
+          </Card>
+        ) : isStaff ? (
+          <Card title="Perlu sesi pengganti" more={makeups.length - LIST_LIMIT} onMore={() => onNavigate('lessons')}>
+            {makeups.length === 0 && <Empty>Tidak ada sesi pengganti yang harus dijadwalkan.</Empty>}
+            {makeups.slice(0, LIST_LIMIT).map((m) => (
+              <Row
+                key={m.id}
+                name={m.studentName}
+                detail={m.cycleName}
+                action={
+                  <TextLink onClick={() => onNavigate('lessons')}>Jadwalkan</TextLink>
+                }
+              />
+            ))}
+          </Card>
+        ) : (
+          <Card
+            title="Laporan perlu dikerjakan"
+            aside={reports.length > 0 ? `${fmtNum(approvedReports.length)} dari ${fmtNum(reports.length)} disetujui` : ''}
+            more={draftReports.length - LIST_LIMIT}
+            onMore={() => onNavigate('reports')}
+          >
+            {draftReports.length === 0 && <Empty>Semua laporan sudah diajukan.</Empty>}
+            {draftReports.slice(0, LIST_LIMIT).map((r) => (
+              <Row
+                key={r.id}
+                name={r.studentName || 'Siswa'}
+                detail={
+                  <>
+                    {r.lessonTitle}, <Warn on={r.status === 'REVISION'}>{r.status === 'REVISION' ? 'perlu revisi' : 'draf'}</Warn>
+                  </>
+                }
+                action={
+                  <TextLink onClick={() => onNavigate('reports')}>Kerjakan</TextLink>
+                }
+              />
+            ))}
+          </Card>
+        )}
+        <Card
+          title={calMonth.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
+          aside={
+            <span className="-mr-2 flex">
+              <MonthButton label="Bulan sebelumnya" onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}>
+                <ChevronLeft size={19} />
+              </MonthButton>
+              <MonthButton label="Bulan berikutnya" onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}>
+                <ChevronRight size={19} />
+              </MonthButton>
+            </span>
+          }
+        >
+          <div className="px-4 pb-4">
+            <div className="grid grid-cols-7 pb-1 text-center text-[13px] text-[#5d6b63]">
+              {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((d) => (
+                <div key={d}>{d}</div>
+              ))}
             </div>
-            {filteredSchedule.length === 0 ? (
-              <p className="text-xs text-[#65716c]">Tidak ada sesi pada tanggal ini.</p>
-            ) : (
-              <div className="space-y-2">
-                {filteredSchedule.map((l) => (
+            <div className="tabular grid grid-cols-7 gap-0.5 text-center">
+              {calendarCells.map((c) => {
+                if (!c.day) return <div key={c.key} />
+                const isSelected = c.key === selectedDay
+                const hasLesson = lessonDaysSet.has(c.key)
+                return (
                   <button
-                    key={l.id}
+                    key={c.key}
                     type="button"
-                    onClick={() => {
-                      onNavigate('lessons')
-                      onOpenLesson(l.id)
-                    }}
-                    className="w-full text-left p-2.5 rounded-xl bg-[#F8FAF9] border border-[#E3E8E5] hover:border-[#316e4d] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    aria-pressed={isSelected}
+                    aria-label={`${c.day}${hasLesson ? ', ada sesi' : ''}`}
+                    onClick={() => setSelectedDay(isSelected ? null : c.key)}
+                    className={`flex h-10 cursor-pointer flex-col items-center justify-center rounded-lg transition-colors ${
+                      isSelected
+                        ? 'bg-[#1f5d40] font-bold text-white'
+                        : c.key === todayKey
+                          ? 'bg-[#e4f0e9] font-bold text-[#17513a]'
+                          : 'hover:bg-[#f1f5f2]'
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <p className="text-[12.5px] font-semibold text-[#141c18] truncate">{l.title}</p>
-                      <p className="text-[11px] text-[#65716c] tabular">
-                        {fmtDateShort(l.startsAt)} · {fmtTime(l.startsAt)} · {l.location}
-                      </p>
-                    </div>
-                    <Badge tone={l.status === 'COMPLETED' ? 'brand' : 'neutral'}>{lessonStatusLabel(l.status)}</Badge>
+                    {c.day}
+                    <span
+                      className={`h-1 w-1 rounded-full ${!hasLesson ? '' : isSelected ? 'bg-white' : 'bg-[#2f7d57]'}`}
+                    />
                   </button>
-                ))}
-              </div>
+                )
+              })}
+            </div>
+          </div>
+          <div className="flex items-center justify-between border-t border-[#e9eeea] px-5 py-3 font-semibold">
+            {selectedDay ? fmtDayDate(selectedDay) : 'Sesi berikutnya'}
+            {selectedDay && (
+              <button
+                type="button"
+                onClick={() => setSelectedDay(null)}
+                className="cursor-pointer rounded text-[14px] text-[#1f5d40] hover:underline"
+              >
+                Tampilkan berikutnya
+              </button>
             )}
           </div>
-        </Panel>
-
-        {/* Smart Reminders */}
-        <Panel title="Pengingat" action={<Bell size={15} className="text-[#316e4d]" />}>
-          <div className="space-y-2.5">
-            {isOwner && unpaidInvoices.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('invoices')}
-                className="w-full text-left p-3 rounded-xl bg-[#FEF3C7]/45 border border-[#FDE68A] hover:border-[#D97706] transition-colors cursor-pointer"
-              >
-                <p className="text-[12.5px] font-semibold text-[#92400E]">
-                  {fmtNum(unpaidInvoices.length)} Tagihan Belum Lunas
-                </p>
-                <p className="text-[11.5px] text-[#B45309] tabular">Total {rp(unpaidTotal)} menunggu pembayaran</p>
-              </button>
-            )}
-            {pendingReports.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('reports')}
-                className="w-full text-left p-3 rounded-xl bg-[#EAF3EE] border border-[#CFE0D5] hover:border-[#316e4d] transition-colors cursor-pointer"
-              >
-                <p className="text-[12.5px] font-semibold text-[#1f5137]">
-                  {fmtNum(pendingReports.length)} Laporan Menunggu Review
-                </p>
-                <p className="text-[11.5px] text-[#316e4d]">
-                  {isOwner ? 'Setujui agar tampil di portal orang tua' : 'Menunggu review pemilik'}
-                </p>
-              </button>
-            )}
-            {draftReports.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('reports')}
-                className="w-full text-left p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] hover:border-[#DC2626] transition-colors cursor-pointer"
-              >
-                <p className="text-[12.5px] font-semibold text-[#B91C1C]">
-                  {fmtNum(draftReports.length)} Laporan Draft/Perlu Revisi
-                </p>
-                <p className="text-[11.5px] text-[#DC2626]">Lengkapi lalu ajukan untuk review</p>
-              </button>
-            )}
-            {summary.openMakeups > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('students')}
-                className="w-full text-left p-3 rounded-xl bg-[#F8FAF9] border border-[#E3E8E5] hover:border-[#316e4d] transition-colors cursor-pointer"
-              >
-                <p className="text-[12.5px] font-semibold text-[#141c18]">
-                  {fmtNum(summary.openMakeups)} Hak Pengganti Terbuka
-                </p>
-                <p className="text-[11.5px] text-[#65716c]">Jadwalkan sesi pengganti untuk siswa</p>
-              </button>
-            )}
-            {(!isOwner || unpaidInvoices.length === 0) && pendingReports.length === 0 && draftReports.length === 0 && summary.openMakeups === 0 && (
-              <p className="text-xs text-[#65716c]">Semua tugas penting sudah selesai.</p>
-            )}
-          </div>
-        </Panel>
+          {daySchedule.length === 0 && (
+            <Empty>{selectedDay ? 'Tidak ada sesi pada tanggal ini.' : 'Belum ada sesi setelah hari ini.'}</Empty>
+          )}
+          {daySchedule.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => openLesson(l.id)}
+              className="flex w-full cursor-pointer items-center gap-3 border-t border-[#e9eeea] px-5 py-3 text-left hover:bg-[#f7faf8]"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{l.title}</span>
+                <span className="tabular block truncate text-[13.5px] text-[#5d6b63]">
+                  {fmtDayDate(l.startsAt)}, {fmtTime(l.startsAt)} · {l.location}
+                </span>
+              </span>
+              {l.status !== 'SCHEDULED' && <span className="text-[13.5px] text-[#5d6b63]">{lessonStatusLabel(l.status)}</span>}
+            </button>
+          ))}
+        </Card>
+        </div>
       </div>
     </div>
   )
 }
 
-function Kpi({
-  label,
-  value,
-  sub,
-  icon,
-  iconBg,
-  onClick,
-}: {
+interface Tile {
+  count: number | string
   label: string
-  value: string | number
-  sub: string
-  icon: React.ReactNode
-  iconBg: string
+  icon: LucideIcon
+  urgent?: boolean
   onClick: () => void
+}
+
+function SessionCard({
+  lesson: l,
+  nowMs,
+  isToday,
+  highlight,
+  due,
+  showTeacher,
+  onOpen,
+}: {
+  lesson: Lesson
+  nowMs: number
+  isToday: boolean
+  highlight: boolean
+  due: boolean
+  showTeacher: boolean
+  onOpen: () => void
 }) {
+  const startMs = new Date(l.startsAt).getTime()
+  const minutes = Math.ceil((startMs - nowMs) / 60000)
+  const state = l.heldCount
+    ? `${fmtNum(l.heldCount)} absen ditahan, sudah lunas`
+    : l.status === 'COMPLETED'
+      ? 'Selesai'
+      : due
+        ? nowMs < new Date(l.endsAt).getTime()
+          ? 'Sedang berlangsung'
+          : 'Belum diabsen'
+        : minutes < 60
+          ? `${fmtNum(minutes)} menit lagi`
+          : minutes <= 360
+            ? `${fmtNum(Math.round(minutes / 60))} jam lagi`
+            : ''
+  const body = (
+    <>
+      <span className="flex w-full items-baseline justify-between gap-3">
+        <span className="text-[22px] font-bold tracking-tight">{fmtTime(l.startsAt)}</span>
+        <span
+          className={`text-right text-[14px] ${
+            highlight ? 'text-[#dcefe4]' : due ? 'font-semibold text-[#a4540a]' : 'text-[#5d6b63]'
+          }`}
+        >
+          {state}
+        </span>
+      </span>
+      <span className="mt-1.5 line-clamp-2 text-[16px] font-semibold">{l.title}</span>
+      <span className={highlight ? 'text-[#dcefe4]' : 'text-[#5d6b63]'}>
+        {[
+          isToday ? '' : fmtDayDate(l.startsAt),
+          showTeacher ? l.teacherName : '',
+          l.location,
+          l.participantCount ? `${fmtNum(l.participantCount)}\u00a0siswa` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+    </>
+  )
+  if (!highlight) {
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex cursor-pointer flex-col items-start p-5 text-left rounded-[20px] border border-white bg-white/80 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] transition-[background-color,box-shadow] hover:bg-white hover:shadow-[0_0_0_1px_rgba(31,93,64,0.22),0_10px_28px_rgba(23,64,44,0.1)]"
+      >
+        {body}
+      </button>
+    )
+  }
+  return (
+    <div className="flex flex-col items-start rounded-[20px] border border-[#2b7a54] bg-linear-to-br from-[#2b7a54] to-[#19503a] p-5 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_12px_28px_rgba(31,93,64,0.25)] md:col-span-2 md:flex-row md:items-center md:gap-6 xl:col-span-3">
+      <div className="flex w-full min-w-0 flex-1 flex-col items-start">{body}</div>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="mt-4 inline-flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-[#ffd9a0] px-5 text-[14.5px] font-semibold text-[#4d2a03] transition-colors hover:bg-[#ffe4ba] md:mt-0"
+      >
+        <ClipboardCheck size={18} aria-hidden />
+        {l.heldCount ? 'Lengkapi Absen' : 'Isi Absen & Laporan'}
+      </button>
+    </div>
+  )
+}
+
+function TextLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="text-left bg-white border border-[#E3E8E5] hover:border-[#316e4d] transition-colors rounded-2xl p-4 shadow-[0_2px_12px_rgba(17,24,39,0.035)] cursor-pointer flex flex-col justify-between min-w-0"
+      className="-mr-2 shrink-0 cursor-pointer rounded-lg px-2 py-2 text-[14px] font-semibold text-[#1f5d40] hover:underline"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium text-[#65716c]">{label}</span>
-        <span className={`w-7 h-7 rounded-full grid place-items-center shrink-0 ${iconBg}`}>{icon}</span>
-      </div>
-      <div className="mt-2 text-[18px] sm:text-[20px] font-bold text-[#141c18] tabular tracking-tight break-words">
-        {value}
-      </div>
-      <div className="text-[11px] text-[#65716c] mt-1.5 tabular truncate">{sub}</div>
+      {children}
     </button>
   )
 }
 
-function QuickTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+function MoneyCard({
+  invoices,
+  cycles,
+  fees,
+}: {
+  invoices: Invoice[]
+  cycles: Cycle[]
+  fees: Fee[]
+}) {
+  const sum = (xs: Array<{ amount: number }>) => xs.reduce((a, x) => a + x.amount, 0)
+  const paid = invoices.filter((i) => i.status === 'PAID')
+  const unpaid = invoices.filter((i) => i.status === 'UNPAID')
+  const refunded = cycles.filter((c) => c.refundPaidAt).reduce((a, c) => a + c.refundAmount, 0)
+  const total = paid.length + unpaid.length
+  const rows: Array<[string, string]> = [
+    ['Tagihan belum lunas', rp(sum(unpaid))],
+    ['Honor siap dibayar', rp(sum(fees.filter((f) => !f.payoutId)))],
+    ['Honor sudah dibayar', rp(sum(fees.filter((f) => f.payoutId)))],
+  ]
+  return (
+    <Card title="Keuangan">
+      <div className="px-5 pb-4">
+        <div className="tabular text-[26px] font-bold tracking-[-0.03em]">{rp(sum(paid) - refunded)}</div>
+        <div className="text-[#5d6b63]">
+          pemasukan lunas{refunded > 0 && `, setelah refund ${rp(refunded)}`}
+        </div>
+        {total > 0 && (
+          <>
+            <div className="mt-3 h-2 overflow-hidden rounded bg-[#fbe3c4]">
+              <div className="h-full bg-[#2f7d57]" style={{ width: `${(paid.length / total) * 100}%` }} />
+            </div>
+            <div className="mt-1.5 text-[13.5px] text-[#5d6b63]">
+              {fmtNum(paid.length)} dari {fmtNum(total)} tagihan lunas
+            </div>
+          </>
+        )}
+      </div>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex justify-between gap-4 border-t border-[#e9eeea] px-5 py-3">
+          <span className="text-[#46544c]">{label}</span>
+          <span className="tabular font-semibold">{value}</span>
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+function Card({
+  title,
+  aside,
+  more = 0,
+  onMore,
+  children,
+}: {
+  title: string
+  aside?: ReactNode
+  more?: number
+  onMore?: () => void
+  children: ReactNode
+}) {
+  return (
+    <section className="overflow-hidden rounded-[20px] border border-white bg-white/80 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)]">
+      <div className="flex min-h-[56px] items-center justify-between gap-3 px-5 py-2.5">
+        <h2 className="text-[17px] font-bold tracking-tight">{title}</h2>
+        {aside && <div className="text-[14px] text-[#5d6b63]">{aside}</div>}
+      </div>
+      {children}
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={onMore}
+          className="w-full cursor-pointer border-t border-[#e9eeea] px-5 py-3 text-left font-semibold text-[#1f5d40] hover:bg-[#f7faf8]"
+        >
+          Lihat {fmtNum(more)} lainnya
+        </button>
+      )}
+    </section>
+  )
+}
+
+function Row({ name, detail, action }: { name: string; detail: ReactNode; action?: ReactNode }) {
+  const initials = name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('')
+  return (
+    <div className="flex items-center gap-3 border-t border-[#e9eeea] px-5 py-3">
+      <span
+        aria-hidden
+        className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#dbeae1] text-[13px] font-semibold text-[#17513a]"
+      >
+        {initials}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-semibold">{name}</div>
+        <div className="tabular text-[13.5px] text-[#5d6b63]">{detail}</div>
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  )
+}
+
+function Warn({ on, children }: { on: boolean; children: ReactNode }) {
+  return <span className={on ? 'font-semibold text-[#a4540a]' : undefined}>{children}</span>
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="border-t border-[#e9eeea] px-5 py-5 text-[#5d6b63]">{children}</p>
+}
+
+function MonthButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={onClick}
-      className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-[#E3E8E5] bg-[#F8FAF9] hover:border-[#316e4d] hover:bg-[#EAF3EE]/60 text-[#141c18] text-[12px] font-semibold transition-colors cursor-pointer"
+      className="grid h-11 w-11 md:h-10 md:w-10 cursor-pointer place-items-center rounded-lg text-[#46544c] hover:bg-[#f1f5f2]"
     >
-      <span className="text-[#316e4d]">{icon}</span>
-      <span>{label}</span>
+      {children}
     </button>
   )
 }

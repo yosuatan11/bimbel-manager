@@ -20,6 +20,9 @@ func (h *Handler) getDashboard(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if u.Role == "ADMIN" {
+		sum.UnpaidFees = 0
+	}
 	writeJSON(w, http.StatusOK, sum)
 }
 
@@ -141,6 +144,9 @@ func (h *Handler) renewCycle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if currentUser(r).Role == "ADMIN" {
+		out.Cycle.FeePerSession = 0
+	}
 	writeJSON(w, http.StatusCreated, out)
 }
 
@@ -165,6 +171,14 @@ func (h *Handler) listClasses(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if currentUser(r).Role != "OWNER" {
+		for i := range out {
+			out[i].FeePerSession = 0
+			for j := range out[i].Schedules {
+				out[i].Schedules[j].FeeOverride = nil
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -174,10 +188,26 @@ func (h *Handler) createClass(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
+	isAdmin := currentUser(r).Role == "ADMIN"
+	if isAdmin {
+		// Admin tidak melihat honor: kelas buatannya memakai nominal pengaturan.
+		st, err := h.store.GetSettings(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		in.FeePerSession = st.GroupFee
+		for i := range in.Schedules {
+			in.Schedules[i].FeeOverride = nil
+		}
+	}
 	c, err := h.store.CreateClass(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if isAdmin {
+		c.FeePerSession = 0
 	}
 	writeJSON(w, http.StatusCreated, c)
 }
@@ -362,12 +392,12 @@ func (h *Handler) holidayCancelLessons(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
-	n, err := h.store.CancelLessonsByDateRange(r.Context(), currentUser(r).ID, in)
+	out, err := h.store.CancelLessonsByDateRange(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"cancelled": n})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) addParticipant(w http.ResponseWriter, r *http.Request) {
@@ -688,10 +718,22 @@ func (h *Handler) wizardRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
+	isAdmin := currentUser(r).Role == "ADMIN"
+	if isAdmin {
+		// Paket manual (tanpa kelas/privat) tetap khusus pemilik.
+		if in.Enrollment == nil {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "pilih kelas atau les privat untuk siswa ini"})
+			return
+		}
+		in.Enrollment.FeePerSession = nil
+	}
 	out, err := h.store.WizardRegister(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if isAdmin {
+		out.Cycle.FeePerSession = 0
 	}
 	writeJSON(w, http.StatusCreated, out)
 }

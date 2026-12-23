@@ -93,6 +93,10 @@ func TestCoreEnrollmentFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := st.MarkInvoicePaid(ctx, owner.ID, res1.Invoice.ID, "Cash", "OK"); err != nil {
+		t.Fatal(err)
+	}
+
 	// 6. Berhenti semua anggota kelas (REFUND) -> refund prorata & kelas terarsip
 	stop1, err := st.UpdateCycleStatus(ctx, owner.ID, res1.Cycle.ID, CycleStatusInput{
 		Status: "STOPPED", QuotaAction: "REFUND",

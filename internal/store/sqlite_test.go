@@ -19,7 +19,7 @@ func TestFullBimbelWorkflow(t *testing.T) {
 	defer st.Close()
 
 	// 1. Login as default owner
-	token, owner, err := st.Login(ctx, "owner@bimbel.local", "owner-password-123", "127.0.0.1", "test")
+	token, owner, err := st.Login(ctx, "owner@bimbel.local", "owner-password-123", "127.0.0.1", "test", false)
 	if err != nil {
 		t.Fatalf("Login owner: %v", err)
 	}

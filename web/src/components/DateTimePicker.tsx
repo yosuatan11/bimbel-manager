@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from 'react'
+import { Calendar, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import { wibTodayYMD } from './ui'
-import { Calendar, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react'
 
 const MONTHS_ID = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ]
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
+const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'))
+
+const GAP = 6
+const EDGE = 8
+/** Tinggi bar atas yang menempel; field tidak digulir sampai ke baliknya. */
+const TOP_BAR = 84
 
 function fmtDisplayDate(ymd: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return 'Pilih tanggal'
@@ -13,32 +21,317 @@ function fmtDisplayDate(ymd: string) {
   return `${d} ${MONTHS_ID[m - 1]?.slice(0, 3)} ${y}`
 }
 
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p
+  }
+  return null
+}
+
+/**
+ * Isian form tak terlihat. Perubahannya dikirim sebagai event input biasa, supaya form induk
+ * tahu ada isian yang belum disimpan.
+ */
+function HiddenField({ name, value }: { name?: string; value: string }) {
+  const ref = useRef<HTMLInputElement>(null)
+  const sent = useRef(value)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || sent.current === value) return
+    sent.current = value
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    // React mengabaikan event bila nilainya sama dengan yang terakhir ia catat.
+    el.value = ''
+    set?.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, [value])
+  return <input ref={ref} type="text" hidden name={name} value={value} onChange={() => {}} />
+}
+
+/** Kolom berbentuk tombol dengan panel yang terbuka tepat di bawahnya. */
+function PanelField({
+  label,
+  text,
+  empty = false,
+  icon,
+  minWidth,
+  open,
+  setOpen,
+  layoutKey,
+  fieldRef,
+  children,
+}: {
+  label: string
+  text: string
+  empty?: boolean
+  icon: ReactNode
+  minWidth: number
+  open: boolean
+  setOpen: (open: boolean) => void
+  /** Berubah saat isi panel berganti ukuran. */
+  layoutKey: string
+  fieldRef: RefObject<HTMLButtonElement | null>
+  children: ReactNode
+}) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const labelId = useId()
+  const close = useRef(setOpen)
+  close.current = setOpen
+
+  useLayoutEffect(() => {
+    const field = fieldRef.current
+    const panel = panelRef.current
+    if (!open || !field || !panel) return
+    // Lapisan teratas browser, supaya panel tidak terpotong oleh pop-up yang bisa digulir.
+    if (panel.showPopover && !panel.matches(':popover-open')) panel.showPopover()
+
+    const place = () => {
+      const box = field.getBoundingClientRect()
+      const width = Math.min(Math.max(box.width, minWidth), 360, window.innerWidth - EDGE * 2)
+      panel.style.width = `${width}px`
+      const height = panel.offsetHeight
+      const floor = window.innerHeight - EDGE
+      let top = box.bottom + GAP
+      if (top + height > floor) {
+        const above = box.top - GAP - height
+        top = above >= EDGE ? above : Math.max(EDGE, floor - height)
+      }
+      panel.style.top = `${top}px`
+      panel.style.left = `${Math.min(Math.max(box.left, EDGE), window.innerWidth - EDGE - width)}px`
+    }
+
+    place()
+    // Ruang di bawah kurang: geser halaman secukupnya agar panel tetap di bawah kolom.
+    const box = field.getBoundingClientRect()
+    const short = box.bottom + GAP + panel.offsetHeight - (window.innerHeight - EDGE)
+    if (short > 0) {
+      const by = Math.min(short, Math.max(0, box.top - TOP_BAR))
+      ;(scrollParent(field) ?? window).scrollBy({ top: by, behavior: 'instant' })
+      place()
+    }
+
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, layoutKey, minWidth, fieldRef])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Escape cukup menutup panel, bukan sekalian formulirnya.
+      e.stopImmediatePropagation()
+      close.current(false)
+      fieldRef.current?.focus()
+    }
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) close.current(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('pointerdown', onDown)
+    }
+  }, [open, fieldRef])
+
+  return (
+    <div
+      ref={rootRef}
+      className="flex flex-col gap-1.5"
+      onBlur={(e) => {
+        if (e.relatedTarget && !rootRef.current?.contains(e.relatedTarget)) setOpen(false)
+      }}
+    >
+      <span id={labelId} className="block text-[13.5px] font-medium text-[#59665f]">
+        {label}
+      </span>
+      <button
+        ref={fieldRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-describedby={labelId}
+        onClick={() => setOpen(!open)}
+        className="flex h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#cbd5cf] bg-white px-3 text-[13px] text-[#141c18] transition-colors hover:border-[#316e4d] aria-expanded:border-[#1f5d40] max-md:text-[16px]"
+      >
+        <span className={`tabular truncate ${empty ? 'text-[#5d6b63]' : 'font-medium'}`}>{text}</span>
+        <span aria-hidden className="shrink-0 text-[#1f5d40]">
+          {icon}
+        </span>
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          popover="manual"
+          role="dialog"
+          aria-labelledby={labelId}
+          data-date-panel
+          className="fixed inset-auto m-0 max-h-[calc(100dvh-16px)] space-y-2 overflow-y-auto rounded-2xl border border-[#dce3df] bg-white p-3 text-[#141c18] shadow-[0_16px_40px_rgba(16,33,25,0.18)]"
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TimeColumn({
+  label,
+  options,
+  value,
+  onPick,
+}: {
+  label: string
+  options: string[]
+  value: string
+  onPick: (value: string) => void
+}) {
+  const listRef = useRef<HTMLDivElement>(null)
+  // Buka dengan pilihan sekarang di tengah daftar; dijalankan setelah panelnya tampil dan punya ukuran.
+  useEffect(() => {
+    const list = listRef.current
+    const on = list?.querySelector<HTMLElement>('[aria-pressed=true]')
+    if (list && on) list.scrollTop = on.offsetTop - (list.clientHeight - on.offsetHeight) / 2
+  }, [])
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowDown' ? 'nextElementSibling' : e.key === 'ArrowUp' ? 'previousElementSibling' : null
+    if (!step) return
+    e.preventDefault()
+    ;(document.activeElement?.[step] as HTMLElement | null)?.focus()
+  }
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="pb-1 text-center text-[12.5px] text-[#5d6b63]">{label}</div>
+      <div
+        ref={listRef}
+        role="group"
+        aria-label={label}
+        onKeyDown={onKey}
+        className="relative h-[204px] overflow-y-auto overscroll-contain rounded-xl bg-[#f5f8f6] p-1"
+      >
+        {options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            aria-pressed={o === value}
+            tabIndex={o === value ? 0 : -1}
+            onClick={() => onPick(o)}
+            className={`tabular block h-10 min-h-0 w-full cursor-pointer rounded-lg text-[15px] ${
+              o === value ? 'bg-[#1f5d40] font-bold text-white' : 'font-medium hover:bg-[#e4f0e9]'
+            }`}
+          >
+            {o}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function TimeColumns({ value, onChange, onDone }: { value: string; onChange: (v: string) => void; onDone?: () => void }) {
+  const [hh = '15', mm = '00'] = value ? value.split(':') : []
+  const minutes = MINUTES.includes(mm) ? MINUTES : [...MINUTES, mm].sort()
+  return (
+    <div className="flex gap-2">
+      <TimeColumn label="Jam" options={HOURS} value={hh} onPick={(h) => onChange(`${h}:${mm}`)} />
+      <TimeColumn
+        label="Menit"
+        options={minutes}
+        value={mm}
+        onPick={(m) => {
+          onChange(`${hh}:${m}`)
+          onDone?.()
+        }}
+      />
+    </div>
+  )
+}
+
+/** Kolom jam. Pakai `value` bila nilainya dipegang induk, atau `defaultValue` untuk form biasa. */
+export function TimePicker({
+  name,
+  label,
+  value,
+  defaultValue = '15:00',
+  onChange,
+}: {
+  name?: string
+  label: string
+  value?: string
+  defaultValue?: string
+  onChange?: (value: string) => void
+}) {
+  const [inner, setInner] = useState(defaultValue)
+  const [open, setOpen] = useState(false)
+  const fieldRef = useRef<HTMLButtonElement>(null)
+  const time = value ?? inner
+  return (
+    <div>
+      <HiddenField name={name} value={time} />
+      <PanelField
+        label={label}
+        text={time || 'Pilih jam'}
+        empty={!time}
+        icon={<Clock size={16} />}
+        minWidth={190}
+        open={open}
+        setOpen={setOpen}
+        layoutKey="time"
+        fieldRef={fieldRef}
+      >
+        <TimeColumns
+          value={time}
+          onChange={(v) => {
+            setInner(v)
+            onChange?.(v)
+          }}
+          onDone={() => {
+            setOpen(false)
+            fieldRef.current?.focus()
+          }}
+        />
+      </PanelField>
+    </div>
+  )
+}
+
+/** Kolom tanggal, bisa dengan jam. */
 export function DateTimePicker({
   name,
   label,
   defaultValue,
+  defaultTime = '15:00',
   withTime = false,
   disablePast = false,
+  clearable = false,
   onChange,
 }: {
-  name: string
+  name?: string
   label: string
   defaultValue: string
+  /** Jam awal saat `defaultValue` kosong. */
+  defaultTime?: string
   withTime?: boolean
   disablePast?: boolean
+  /** Boleh dikosongkan. */
+  clearable?: boolean
   onChange?: (value: string) => void
 }) {
   const todayYMD = wibTodayYMD()
-  const initialDate = defaultValue.slice(0, 10)
-  const initialTime = withTime && defaultValue.includes('T') ? defaultValue.slice(11, 16) : '15:00'
-
-  const [dateVal, setDateVal] = useState(initialDate)
-  const [timeVal, setTimeVal] = useState(initialTime)
+  const [dateVal, setDateVal] = useState(defaultValue.slice(0, 10))
+  const [timeVal, setTimeVal] = useState(withTime && defaultValue.includes('T') ? defaultValue.slice(11, 16) : defaultTime)
   const [open, setOpen] = useState(false)
+  const [view, setView] = useState<'date' | 'time'>('date')
+  const fieldRef = useRef<HTMLButtonElement>(null)
 
   const [viewMonth, setViewMonth] = useState(() => {
-    const [y, m] = initialDate.split('-').map(Number)
-    return new Date(y || new Date().getFullYear(), (m || 1) - 1, 1)
+    const [y, m] = (dateVal || todayYMD).split('-').map(Number)
+    return new Date(y, m - 1, 1)
   })
 
   const cells = useMemo(() => {
@@ -55,77 +348,61 @@ export function DateTimePicker({
     return list
   }, [viewMonth])
 
-  const [hh, mm] = timeVal.split(':')
-  const hourOptions = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
-  const minuteOptions = Array.from(new Set(['00', '15', '30', '45', mm || '00'])).sort()
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-  const combinedValue = withTime ? `${dateVal}T${timeVal}` : dateVal
+  const join = (date: string, time: string) => (!date ? '' : withTime ? `${date}T${time}` : date)
+  const update = (date: string, time: string) => {
+    setDateVal(date)
+    setTimeVal(time)
+    onChange?.(join(date, time))
+  }
+  const toggle = (next: boolean) => {
+    if (next) setView('date')
+    setOpen(next)
+  }
+  const done = () => {
+    setOpen(false)
+    fieldRef.current?.focus()
+  }
+  const moveMonth = (by: number) => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + by, 1))
+  const arrow =
+    'grid h-10 min-h-0 w-10 cursor-pointer place-items-center rounded-lg text-[#46544c] hover:bg-[#f1f7f3]'
 
   return (
-    <div className="relative space-y-1.5">
-      <span className="block text-xs font-medium text-[#59665f]">{label}</span>
-      <input type="hidden" name={name} value={combinedValue} />
-
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="w-full h-[40px] px-3 bg-white border border-[#cbd5cf] hover:border-[#316e4d] rounded-xl text-[13px] text-[#141c18] flex items-center justify-between gap-2 cursor-pointer transition-colors"
+    <div>
+      <HiddenField name={name} value={join(dateVal, timeVal)} />
+      <PanelField
+        label={label}
+        text={fmtDisplayDate(dateVal) + (withTime && dateVal ? ` · ${timeVal} WIB` : '')}
+        empty={!dateVal}
+        icon={<Calendar size={16} />}
+        minWidth={296}
+        open={open}
+        setOpen={toggle}
+        layoutKey={`${view}-${cells.length}`}
+        fieldRef={fieldRef}
       >
-        <span className="tabular font-medium">
-          {fmtDisplayDate(dateVal)}
-          {withTime ? ` · ${timeVal} WIB` : ''}
-        </span>
-        <Calendar size={15} className="text-[#316e4d] shrink-0" />
-      </button>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => setOpen(false)}
-        >
-          <div
-            className="w-full max-w-[320px] max-h-[90vh] overflow-y-auto bg-white border border-[#E3E8E5] rounded-2xl p-4 shadow-xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
+        {view === 'date' ? (
+          <>
             <div className="flex items-center justify-between">
-              <button
-                type="button"
-                aria-label="Bulan sebelumnya"
-                onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))}
-                className="p-1.5 rounded-lg hover:bg-[#F4F8F5] text-[#59665f] cursor-pointer"
-              >
-                <ChevronLeft size={16} />
+              <button type="button" aria-label="Bulan sebelumnya" onClick={() => moveMonth(-1)} className={arrow}>
+                <ChevronLeft size={18} aria-hidden />
               </button>
-              <span className="text-[13.5px] font-bold text-[#141c18]">
+              <span className="text-[14.5px] font-bold">
                 {MONTHS_ID[viewMonth.getMonth()]} {viewMonth.getFullYear()}
               </span>
-              <button
-                type="button"
-                aria-label="Bulan berikutnya"
-                onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))}
-                className="p-1.5 rounded-lg hover:bg-[#F4F8F5] text-[#59665f] cursor-pointer"
-              >
-                <ChevronRight size={16} />
+              <button type="button" aria-label="Bulan berikutnya" onClick={() => moveMonth(1)} className={arrow}>
+                <ChevronRight size={18} aria-hidden />
               </button>
             </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#65716c]">
-              {['MIN', 'SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB'].map((d) => (
+            <div className="grid grid-cols-7 text-center text-[12.5px] text-[#5d6b63]">
+              {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((d) => (
                 <div key={d} className="py-1">
                   {d}
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center text-[12.5px] tabular">
+            <div className="tabular grid grid-cols-7 gap-0.5 text-center text-[14px]">
               {cells.map((c) => {
                 if (!c.day) return <div key={c.key} />
                 const selected = c.key === dateVal
@@ -135,17 +412,19 @@ export function DateTimePicker({
                     key={c.key}
                     type="button"
                     disabled={disabled}
+                    aria-pressed={selected}
                     onClick={() => {
-                      setDateVal(c.key)
-                      onChange?.(withTime ? `${c.key}T${timeVal}` : c.key)
-                      if (!withTime) setOpen(false)
+                      update(c.key, timeVal)
+                      if (!withTime) done()
                     }}
-                    className={`h-9 rounded-lg flex items-center justify-center font-medium transition-colors ${
+                    className={`flex h-9 min-h-0 items-center justify-center rounded-lg transition-colors max-md:h-10 ${
                       disabled
-                        ? 'text-slate-300 cursor-not-allowed'
+                        ? 'cursor-not-allowed text-slate-300'
                         : selected
-                        ? 'bg-[#316e4d] text-white font-bold cursor-pointer'
-                        : 'hover:bg-[#EAF3EE] text-[#141c18] cursor-pointer'
+                          ? 'cursor-pointer bg-[#1f5d40] font-bold text-white'
+                          : c.key === todayYMD
+                            ? 'cursor-pointer bg-[#e4f0e9] font-bold text-[#17513a]'
+                            : 'cursor-pointer font-medium hover:bg-[#eaf3ee]'
                     }`}
                   >
                     {c.day}
@@ -153,60 +432,55 @@ export function DateTimePicker({
                 )
               })}
             </div>
+          </>
+        ) : (
+          <TimeColumns value={timeVal} onChange={(v) => update(dateVal || todayYMD, v)} />
+        )}
 
+        {(withTime || clearable) && (
+          <div className="flex items-center gap-2 border-t border-[#eef2ef] pt-2">
             {withTime && (
-              <div className="pt-2 border-t border-[#EEF2EF] flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#59665f]">
-                  <Clock size={14} className="text-[#316e4d]" /> Jam (WIB)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={hh || '15'}
-                    onChange={(e) => {
-                      const next = `${e.target.value}:${mm || '00'}`
-                      setTimeVal(next)
-                      onChange?.(`${dateVal}T${next}`)
-                    }}
-                    className="h-9 px-2 bg-white border border-[#cbd5cf] rounded-lg text-[13px] tabular"
-                  >
-                    {hourOptions.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="font-bold">:</span>
-                  <select
-                    value={mm || '00'}
-                    onChange={(e) => {
-                      const next = `${hh || '15'}:${e.target.value}`
-                      setTimeVal(next)
-                      onChange?.(`${dateVal}T${next}`)
-                    }}
-                    className="h-9 px-2 bg-white border border-[#cbd5cf] rounded-lg text-[13px] tabular"
-                  >
-                    {minuteOptions.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setOpen(false)}
-                className="inline-flex items-center gap-1 h-9 px-3.5 rounded-xl bg-gradient-to-br from-[#316e4d] to-[#1f5137] text-white text-xs font-semibold cursor-pointer"
+                onClick={() => setView(view === 'date' ? 'time' : 'date')}
+                className="flex h-10 min-h-0 cursor-pointer items-center gap-2 rounded-lg border border-[#cbd5cf] px-3 text-[14px] font-semibold hover:border-[#316e4d]"
               >
-                {withTime ? 'Pilih Waktu' : <><X size={13} /> Tutup</>}
+                {view === 'date' ? (
+                  <>
+                    <Clock size={16} aria-hidden className="text-[#1f5d40]" />
+                    <span className="sr-only">Ubah jam</span> <span className="tabular">{timeVal}</span>
+                  </>
+                ) : (
+                  <>
+                    <Calendar size={16} aria-hidden className="text-[#1f5d40]" /> Tanggal
+                  </>
+                )}
               </button>
-            </div>
+            )}
+            {clearable && dateVal && (
+              <button
+                type="button"
+                onClick={() => {
+                  update('', timeVal)
+                  done()
+                }}
+                className="h-10 min-h-0 cursor-pointer rounded-lg px-2 text-[14px] font-semibold text-[#a32a20] hover:bg-[#fdecea]"
+              >
+                Kosongkan
+              </button>
+            )}
+            {withTime && (
+              <button
+                type="button"
+                onClick={done}
+                className="ml-auto h-10 min-h-0 cursor-pointer rounded-lg bg-[#1f5d40] px-4 text-[14px] font-semibold text-white hover:bg-[#184a33]"
+              >
+                Selesai
+              </button>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </PanelField>
     </div>
   )
 }

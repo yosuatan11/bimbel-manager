@@ -95,18 +95,23 @@ func (s *SQLiteStore) FinishLesson(ctx context.Context, actorID, lessonID string
 // --- Wizard register atomically: student + cycle (+invoice) (+parent link) ---
 
 type WizardRegisterInput struct {
-	Student          StudentInput     `json:"student"`
-	Cycle            CreateCycleInput `json:"cycle"`
-	CreateInvoice    bool             `json:"createInvoice"`
-	InvoiceDueDate   string           `json:"invoiceDueDate"`
-	CreateParentLink bool             `json:"createParentLink"`
+	Student StudentInput     `json:"student"`
+	Cycle   CreateCycleInput `json:"cycle"`
+	// Enrollment mendaftarkan siswa langsung ke kelas/privat beserta jadwalnya;
+	// bila diisi, Cycle diabaikan.
+	Enrollment       *EnrollStudentInput `json:"enrollment"`
+	CreateInvoice    bool                `json:"createInvoice"`
+	InvoiceDueDate   string              `json:"invoiceDueDate"`
+	CreateParentLink bool                `json:"createParentLink"`
 }
 
 type WizardRegisterResult struct {
-	Student    Student     `json:"student"`
-	Cycle      Cycle       `json:"cycle"`
-	Invoice    *Invoice    `json:"invoice,omitempty"`
-	ParentLink *ParentLink `json:"parentLink,omitempty"`
+	Student        Student     `json:"student"`
+	Cycle          Cycle       `json:"cycle"`
+	Invoice        *Invoice    `json:"invoice,omitempty"`
+	ParentLink     *ParentLink `json:"parentLink,omitempty"`
+	LessonsCreated int         `json:"lessonsCreated"`
+	Warnings       []string    `json:"warnings"`
 }
 
 func (s *SQLiteStore) WizardRegister(ctx context.Context, actorID string, in WizardRegisterInput) (WizardRegisterResult, error) {
@@ -120,16 +125,27 @@ func (s *SQLiteStore) WizardRegister(ctx context.Context, actorID string, in Wiz
 	if err != nil {
 		return WizardRegisterResult{}, err
 	}
-	cycleIn := in.Cycle
-	cycleIn.StudentID = student.ID
-	cycle, err := createCycleTx(ctx, tx, actorID, cycleIn)
-	if err != nil {
-		return WizardRegisterResult{}, err
+	res := WizardRegisterResult{Student: student}
+	if in.Enrollment != nil {
+		enrollIn := *in.Enrollment
+		enrollIn.StudentID = student.ID
+		enrollIn.CreateInvoice = &in.CreateInvoice
+		enrolled, err := enrollStudentTx(ctx, tx, actorID, enrollIn)
+		if err != nil {
+			return WizardRegisterResult{}, err
+		}
+		res.Cycle, res.Invoice = enrolled.Cycle, enrolled.Invoice
+		res.LessonsCreated, res.Warnings = enrolled.LessonsCreated, enrolled.Warnings
+	} else {
+		cycleIn := in.Cycle
+		cycleIn.StudentID = student.ID
+		if res.Cycle, err = createCycleTx(ctx, tx, actorID, cycleIn); err != nil {
+			return WizardRegisterResult{}, err
+		}
 	}
-	res := WizardRegisterResult{Student: student, Cycle: cycle}
-	if in.CreateInvoice {
+	if in.CreateInvoice && in.Enrollment == nil {
 		inv, err := createInvoiceTx(ctx, tx, actorID, CreateInvoiceInput{
-			CycleID: cycle.ID,
+			CycleID: res.Cycle.ID,
 			DueDate: in.InvoiceDueDate,
 		})
 		if err != nil {

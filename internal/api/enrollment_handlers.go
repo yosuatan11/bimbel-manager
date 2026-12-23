@@ -14,6 +14,9 @@ func (h *Handler) addClassSchedule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
+	if currentUser(r).Role == "ADMIN" {
+		in.FeeOverride = nil
+	}
 	sch, warnings, err := h.store.AddClassSchedule(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), in)
 	if err != nil {
 		writeErr(w, err)
@@ -31,12 +34,12 @@ func (h *Handler) deleteClassSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) renewClassCycles(w http.ResponseWriter, r *http.Request) {
-	n, err := h.store.RenewClassCycles(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
+	res, err := h.store.RenewClassCycles(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"))
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"renewed": n})
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) enrollStudent(w http.ResponseWriter, r *http.Request) {
@@ -45,10 +48,17 @@ func (h *Handler) enrollStudent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
 		return
 	}
+	isAdmin := currentUser(r).Role == "ADMIN"
+	if isAdmin {
+		in.FeePerSession = nil // honor dari pengaturan; Admin tidak melihatnya
+	}
 	res, err := h.store.EnrollStudent(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if isAdmin {
+		res.Cycle.FeePerSession = 0
 	}
 	writeJSON(w, http.StatusCreated, res)
 }
@@ -93,4 +103,35 @@ func (h *Handler) transferCycleClass(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"remainingSlots": remaining})
+}
+
+func (h *Handler) markRefundPaid(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.MarkRefundPaid(r.Context(), currentUser(r).ID, chi.URLParam(r, "id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *Handler) listMakeups(w http.ResponseWriter, r *http.Request) {
+	out, err := h.store.ListOpenMakeups(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) scheduleMakeup(w http.ResponseWriter, r *http.Request) {
+	var in store.ScheduleMakeupInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	out, err := h.store.ScheduleMakeup(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
 }

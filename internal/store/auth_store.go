@@ -15,7 +15,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const sessionTTL = 7 * 24 * time.Hour
+// Session lifetimes. Without "remember me" the browser drops the cookie when it
+// closes; the short server-side limit covers browsers that restore sessions.
+const (
+	SessionTTL         = 24 * time.Hour
+	RememberSessionTTL = 30 * 24 * time.Hour
+)
 
 func (s *SQLiteStore) checkRateLimit(ctx context.Context, key string, limit int, windowSec int64) error {
 	now := time.Now().Unix()
@@ -43,7 +48,7 @@ func (s *SQLiteStore) clearRateLimit(ctx context.Context, key string) {
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM rate_limits WHERE key = ?`, key)
 }
 
-func (s *SQLiteStore) Login(ctx context.Context, email, password, ip, ua string) (string, User, error) {
+func (s *SQLiteStore) Login(ctx context.Context, email, password, ip, ua string, remember bool) (string, User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" || password == "" {
 		return "", User{}, domain.NewBusinessError("Email dan kata sandi wajib diisi.")
@@ -87,7 +92,11 @@ func (s *SQLiteStore) Login(ctx context.Context, email, password, ip, ua string)
 	}
 	token := hex.EncodeToString(tokenBytes)
 	now := time.Now().UTC()
-	expiresAt := now.Add(sessionTTL).Format(time.RFC3339Nano)
+	ttl := SessionTTL
+	if remember {
+		ttl = RememberSessionTTL
+	}
+	expiresAt := now.Add(ttl).Format(time.RFC3339Nano)
 
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO auth_sessions (token, user_id, ip_address, user_agent, expires_at, created_at)
@@ -168,6 +177,49 @@ func (s *SQLiteStore) ChangePassword(ctx context.Context, userID, currentPasswor
 		return err
 	}
 	if err := logAudit(tx, userID, "CHANGE_PASSWORD", userID, "Mengganti kata sandi; sesi lain dicabut"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ResetUserPassword lets the owner set a new password for a teacher or admin
+// who is locked out. Every session of that account is revoked.
+func (s *SQLiteStore) ResetUserPassword(ctx context.Context, actorID, id, newPassword string) error {
+	if len(newPassword) < 12 {
+		return domain.NewBusinessError("Kata sandi baru minimal 12 karakter.")
+	}
+	if len(newPassword) > 72 {
+		return domain.NewBusinessError("Kata sandi baru maksimal 72 karakter.")
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tx, err := s.beginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var name, email string
+	err = tx.QueryRowContext(ctx, `SELECT name, email FROM users WHERE id = ? AND role IN ('TEACHER', 'ADMIN')`, id).Scan(&name, &email)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NewBusinessError("Akun guru atau admin tidak ditemukan.")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, string(newHash), nowUTC(), id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE user_id = ?`, id); err != nil {
+		return err
+	}
+	// Failed attempts with the forgotten password must not block the new one.
+	prefix := "login:" + email + ":"
+	if _, err := tx.ExecContext(ctx, `DELETE FROM rate_limits WHERE substr(key, 1, length(?)) = ?`, prefix, prefix); err != nil {
+		return err
+	}
+	if err := logAudit(tx, actorID, "RESET_PASSWORD", id, "Mengatur ulang kata sandi "+name+"; semua sesinya dicabut"); err != nil {
 		return err
 	}
 	return tx.Commit()

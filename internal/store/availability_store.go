@@ -109,7 +109,7 @@ func (s *SQLiteStore) ListAvailability(ctx context.Context, actor User) ([]Teach
 		JOIN users u ON u.id = a.teacher_id
 	`
 	var args []any
-	if actor.Role != "OWNER" {
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
 		query += ` WHERE a.teacher_id = ?`
 		args = append(args, actor.ID)
 	}

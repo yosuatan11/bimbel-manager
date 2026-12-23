@@ -143,7 +143,10 @@ func TestBugfix23Des(t *testing.T) {
 		t.Fatalf("approved score must appear: %+v", approved)
 	}
 
-	// Bug 4 (backend): perpanjang massal menutup siklus lama jadi COMPLETED.
+	// Bug 4 (backend): perpanjang massal menutup siklus lama (kuota habis) jadi COMPLETED.
+	if _, err := st.db.ExecContext(ctx, `UPDATE slots SET consumed_at = ? WHERE cycle_id = ?`, nowUTC(), res.Cycle.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.RenewClassCycles(ctx, owner.ID, cls.ID); err != nil {
 		t.Fatal(err)
 	}

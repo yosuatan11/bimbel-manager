@@ -138,6 +138,10 @@ type Cycle struct {
 	DaysOfWeek          []int   `json:"daysOfWeek,omitempty"`
 	StartTime           string  `json:"startTime,omitempty"`
 	Status              string  `json:"status"`
+	QuotaAction         string  `json:"quotaAction,omitempty"`
+	StoppedAt           *string `json:"stoppedAt,omitempty"`
+	RefundAmount        int     `json:"refundAmount"`
+	RefundPaidAt        *string `json:"refundPaidAt,omitempty"`
 }
 
 type Slot struct {
@@ -164,6 +168,9 @@ type Lesson struct {
 	Version            int     `json:"version"`
 	CreatedAt          string  `json:"createdAt"`
 	ParticipantCount   int     `json:"participantCount,omitempty"`
+	// HeldCount: peserta sesi selesai yang absennya ditahan karena belum
+	// lunas dan sekarang sudah lunas, sehingga bisa diisi.
+	HeldCount int `json:"heldCount,omitempty"`
 }
 
 type Participation struct {
@@ -179,6 +186,10 @@ type Participation struct {
 	AbsenceReason string  `json:"absenceReason"`
 	OriginSlotID  *string `json:"originSlotId"`
 	MakeupID      *string `json:"makeupId"`
+	Paid          bool    `json:"paid"`
+	Service       string  `json:"service,omitempty"`
+	// MinNoticeHours: batas kabar absen agar siswa privat mendapat hak pengganti.
+	MinNoticeHours int `json:"minNoticeHours"`
 }
 
 type Makeup struct {

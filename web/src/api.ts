@@ -78,6 +78,21 @@ export interface Cycle {
   daysOfWeek?: number[]
   startTime?: string
   status?: 'ACTIVE' | 'PAUSED' | 'STOPPED' | 'COMPLETED'
+  quotaAction?: '' | 'FORFEIT' | 'FREEZE' | 'REFUND'
+  stoppedAt?: string | null
+  refundAmount: number
+  refundPaidAt?: string | null
+}
+
+export interface OpenMakeup {
+  id: string
+  cycleId: string
+  studentName: string
+  cycleName: string
+  teacherId: string | null
+  durationMinutes: number
+  location: string
+  grantedAt: string
 }
 
 export interface ClassSchedule {
@@ -125,6 +140,10 @@ export interface CycleStatusResult {
   remainingSlots: number
   refundAmount: number
   classArchived: boolean
+  invoicesCancelled: number
+  invoiceCreated: boolean
+  lessonsRestored: number
+  warnings?: string[] | null
 }
 
 export interface PackageTemplate {
@@ -152,6 +171,7 @@ export interface Lesson {
   status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED'
   cancellationReason: string | null
   participantCount?: number
+  heldCount?: number
 }
 
 export interface Participation {
@@ -166,6 +186,9 @@ export interface Participation {
   notifiedAt: string | null
   absenceReason: string
   makeupId: string | null
+  paid: boolean
+  service?: 'GROUP' | 'PRIVATE'
+  minNoticeHours: number
 }
 
 export interface Report {
@@ -312,8 +335,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   me: () => req<{ user: User }>('/api/auth/me'),
-  login: (email: string, password: string) =>
-    req<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  login: (email: string, password: string, remember: boolean) =>
+    req<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, remember }) }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   dashboard: () => req<DashboardSummary>('/api/dashboard'),
   settings: () => req<Settings>('/api/settings'),
@@ -324,6 +347,8 @@ export const api = {
     req<User>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
   updateTeacher: (id: string, body: { name: string; phone: string; subjects: string; active: boolean }) =>
     req<{ status: string }>(`/api/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  resetUserPassword: (id: string, newPassword: string) =>
+    req<{ status: string }>(`/api/users/${id}/password`, { method: 'PUT', body: JSON.stringify({ newPassword }) }),
   transferTeacherLessons: (fromTeacherId: string, body: { toTeacherId: string; deactivate: boolean }) =>
     req<{ transferred: number }>(`/api/users/${fromTeacherId}/transfer-lessons`, {
       method: 'POST',
@@ -357,24 +382,39 @@ export const api = {
     }),
   wizardRegister: (body: {
     student: Partial<Student>
-    cycle: Record<string, unknown>
+    enrollment: {
+      classId?: string
+      scheduleId?: string
+      teacherId?: string
+      name?: string
+      price?: number
+      total?: number
+      feePerSession?: number
+      daysOfWeek?: number[]
+      startTime?: string
+      durationMinutes?: number
+    }
     createInvoice: boolean
     invoiceDueDate?: string
     createParentLink: boolean
   }) =>
-    req<{ student: Student; cycle: Cycle; invoice?: Invoice; parentLink?: ParentLink }>(
+    req<{ student: Student; cycle: Cycle; invoice?: Invoice; parentLink?: ParentLink; lessonsCreated: number; warnings?: string[] | null }>(
       '/api/wizard/register',
       { method: 'POST', body: JSON.stringify(body) },
     ),
   markCyclePaid: (id: string, method: string, reference: string) =>
     req(`/api/cycles/${id}/pay`, { method: 'POST', body: JSON.stringify({ method, reference }) }),
   renewCycle: (id: string, body: { createInvoice: boolean; dueDate?: string }) =>
-    req<{ cycle: Cycle; invoice?: Invoice }>(`/api/cycles/${id}/renew`, {
+    req<{ cycle: Cycle; invoice?: Invoice; lessonsScheduled: number; warnings?: string[] | null }>(`/api/cycles/${id}/renew`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   updateCycleStatus: (id: string, body: { status: 'ACTIVE' | 'PAUSED' | 'STOPPED' | 'COMPLETED'; quotaAction?: 'FORFEIT' | 'FREEZE' | 'REFUND' }) =>
     req<CycleStatusResult>(`/api/cycles/${id}/status`, { method: 'POST', body: JSON.stringify(body) }),
+  markRefundPaid: (id: string) => req(`/api/cycles/${id}/refund-paid`, { method: 'POST' }),
+  makeups: () => req<OpenMakeup[]>('/api/makeups'),
+  scheduleMakeup: (id: string, body: { teacherId: string; startsAt: string; durationMinutes: number; location: string }) =>
+    req<{ lesson: Lesson; warnings?: string[] | null }>(`/api/makeups/${id}/schedule`, { method: 'POST', body: JSON.stringify(body) }),
   transferCycleClass: (id: string, body: { toClassId: string; toScheduleId: string }) =>
     req<{ remainingSlots: number }>(`/api/cycles/${id}/transfer-class`, { method: 'POST', body: JSON.stringify(body) }),
   enrollStudent: (body: {
@@ -416,7 +456,7 @@ export const api = {
   deleteClassSchedule: (classId: string, scheduleId: string) =>
     req(`/api/classes/${classId}/schedules/${scheduleId}`, { method: 'DELETE' }),
   renewClassCycles: (classId: string) =>
-    req<{ renewed: number }>(`/api/classes/${classId}/renew-all`, { method: 'POST' }),
+    req<{ renewed: number; skipped: number; unscheduled: number }>(`/api/classes/${classId}/renew-all`, { method: 'POST' }),
   classMembers: (classId: string) =>
     req<Array<{ id: string; studentId: string; studentName: string; level: string; active: boolean }>>(
       `/api/classes/${classId}/members`,
@@ -454,7 +494,7 @@ export const api = {
     req(`/api/lessons/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   deleteLesson: (id: string) => req(`/api/lessons/${id}`, { method: 'DELETE' }),
   holidayCancel: (body: { startDate: string; endDate: string; classId?: string; reason: string }) =>
-    req<{ cancelled: number }>('/api/lessons/holiday', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ cancelled: number; rescheduled: number; warnings?: string[] | null }>('/api/lessons/holiday', { method: 'POST', body: JSON.stringify(body) }),
   duplicateLesson: (id: string, startsAt: string) =>
     req<{ lesson: Lesson; warnings?: string[] }>(`/api/lessons/${id}/duplicate`, {
       method: 'POST',
@@ -473,7 +513,7 @@ export const api = {
   finishLesson: (
     id: string,
     body: {
-      entries: Array<{ participationId: string; attendance: 'PRESENT' | 'ABSENT'; absenceReason?: string }>
+      entries: Array<{ participationId: string; attendance: 'PRESENT' | 'ABSENT'; absenceReason?: string; notifiedAt?: string | null }>
       reports: Array<{
         participationId: string
         topic: string

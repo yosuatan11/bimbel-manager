@@ -562,8 +562,8 @@ func TestHolidayCancelAndTransferTeacher(t *testing.T) {
 	cancelled, err := st.CancelLessonsByDateRange(ctx, owner.ID, HolidayCancelInput{
 		StartDate: "2026-12-09", EndDate: "2026-12-11", Reason: "Libur Nasional",
 	})
-	if err != nil || cancelled != 1 {
-		t.Fatalf("expected 1 cancelled, got %d err=%v", cancelled, err)
+	if err != nil || cancelled.Cancelled != 1 {
+		t.Fatalf("expected 1 cancelled, got %+v err=%v", cancelled, err)
 	}
 	detHol, _ := st.GetLessonDetail(ctx, lHol.Lessons[0].ID)
 	if detHol.Lesson.Status != "CANCELLED" || detHol.Lesson.CancellationReason == nil || *detHol.Lesson.CancellationReason != "Libur Nasional" {
