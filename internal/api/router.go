@@ -57,6 +57,8 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Put("/auth/password", h.changePassword)
 
 			r.Get("/dashboard", h.getDashboard)
+			r.Get("/notifications", h.listNotifications)
+			r.Post("/notifications/read", h.readNotifications)
 			r.Get("/settings", h.getSettings)
 
 			// Teachers (read for all auth users, write for OWNER)

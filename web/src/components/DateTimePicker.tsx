@@ -48,6 +48,68 @@ function HiddenField({ name, value }: { name?: string; value: string }) {
   return <input ref={ref} type="text" hidden name={name} value={value} onChange={() => {}} />
 }
 
+/** Batas bawah panel: di atas menu bawah HP bila menu itu tampil. */
+function bottomEdge() {
+  const nav = document.querySelector<HTMLElement>('.phone-nav')
+  const box = nav?.getBoundingClientRect()
+  const top = box && box.height > 0 ? box.top : window.innerHeight
+  return Math.min(top, window.innerHeight) - EDGE
+}
+
+/**
+ * Menaruh panel `popover` tepat di bawah kolomnya (atau di atas bila ruang bawah kurang),
+ * dan mengikuti saat halaman digulir atau diubah ukurannya.
+ */
+export function useAnchoredPanel(
+  open: boolean,
+  fieldRef: RefObject<HTMLElement | null>,
+  panelRef: RefObject<HTMLElement | null>,
+  minWidth: number,
+  layoutKey: string,
+  maxWidth = 360,
+) {
+  useLayoutEffect(() => {
+    const field = fieldRef.current
+    const panel = panelRef.current
+    if (!open || !field || !panel) return
+    // Lapisan teratas browser, supaya panel tidak terpotong oleh pop-up yang bisa digulir.
+    if (panel.showPopover && !panel.matches(':popover-open')) panel.showPopover()
+
+    const place = () => {
+      const box = field.getBoundingClientRect()
+      const width = Math.min(Math.max(box.width, minWidth), maxWidth, window.innerWidth - EDGE * 2)
+      panel.style.width = `${width}px`
+      const height = panel.offsetHeight
+      const floor = bottomEdge()
+      let top = box.bottom + GAP
+      // Toleransi 1px untuk pembulatan ukuran.
+      if (top + height > floor + 1) {
+        const above = box.top - GAP - height
+        top = above >= EDGE ? above : Math.max(EDGE, floor - height)
+      }
+      panel.style.top = `${top}px`
+      panel.style.left = `${Math.min(Math.max(box.left, EDGE), window.innerWidth - EDGE - width)}px`
+    }
+
+    place()
+    // Ruang di bawah kurang: geser halaman secukupnya agar panel tetap di bawah kolom.
+    const box = field.getBoundingClientRect()
+    const short = box.bottom + GAP + panel.offsetHeight - bottomEdge()
+    if (short > 0) {
+      const by = Math.min(Math.ceil(short) + 1, Math.max(0, box.top - TOP_BAR))
+      ;(scrollParent(field) ?? window).scrollBy({ top: by, behavior: 'instant' })
+      place()
+    }
+
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, layoutKey, minWidth, maxWidth, fieldRef, panelRef])
+}
+
 /** Kolom berbentuk tombol dengan panel yang terbuka tepat di bawahnya. */
 function PanelField({
   label,
@@ -79,45 +141,7 @@ function PanelField({
   const close = useRef(setOpen)
   close.current = setOpen
 
-  useLayoutEffect(() => {
-    const field = fieldRef.current
-    const panel = panelRef.current
-    if (!open || !field || !panel) return
-    // Lapisan teratas browser, supaya panel tidak terpotong oleh pop-up yang bisa digulir.
-    if (panel.showPopover && !panel.matches(':popover-open')) panel.showPopover()
-
-    const place = () => {
-      const box = field.getBoundingClientRect()
-      const width = Math.min(Math.max(box.width, minWidth), 360, window.innerWidth - EDGE * 2)
-      panel.style.width = `${width}px`
-      const height = panel.offsetHeight
-      const floor = window.innerHeight - EDGE
-      let top = box.bottom + GAP
-      if (top + height > floor) {
-        const above = box.top - GAP - height
-        top = above >= EDGE ? above : Math.max(EDGE, floor - height)
-      }
-      panel.style.top = `${top}px`
-      panel.style.left = `${Math.min(Math.max(box.left, EDGE), window.innerWidth - EDGE - width)}px`
-    }
-
-    place()
-    // Ruang di bawah kurang: geser halaman secukupnya agar panel tetap di bawah kolom.
-    const box = field.getBoundingClientRect()
-    const short = box.bottom + GAP + panel.offsetHeight - (window.innerHeight - EDGE)
-    if (short > 0) {
-      const by = Math.min(short, Math.max(0, box.top - TOP_BAR))
-      ;(scrollParent(field) ?? window).scrollBy({ top: by, behavior: 'instant' })
-      place()
-    }
-
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [open, layoutKey, minWidth, fieldRef])
+  useAnchoredPanel(open, fieldRef, panelRef, minWidth, layoutKey)
 
   useEffect(() => {
     if (!open) return

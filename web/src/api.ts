@@ -255,6 +255,25 @@ export interface AvailabilitySlot {
   note: string
 }
 
+/** Kejadian untuk satu pengguna; dibaca: [actor] verb [subject] extra. */
+export interface AppNotification {
+  id: string
+  kind: string
+  actor: string
+  verb: string
+  subject: string
+  extra: string
+  link: '' | 'lesson' | 'lessons' | 'invoice' | 'honor' | 'scores' | 'student'
+  linkId: string
+  createdAt: string
+  readAt: string | null
+}
+
+export interface NotificationList {
+  items: AppNotification[]
+  unread: number
+}
+
 export interface AuditEvent {
   id: string
   actorName?: string
@@ -339,6 +358,10 @@ export const api = {
     req<{ user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, remember }) }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   dashboard: () => req<DashboardSummary>('/api/dashboard'),
+  notifications: () => req<NotificationList>('/api/notifications'),
+  /** Tanpa ids: tandai semua dibaca. */
+  readNotifications: (ids: string[] = []) =>
+    req('/api/notifications/read', { method: 'POST', body: JSON.stringify({ ids }) }),
   settings: () => req<Settings>('/api/settings'),
   updateSettings: (body: Partial<Settings>) =>
     req<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),

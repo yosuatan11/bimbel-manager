@@ -109,6 +109,226 @@ select {
   }
 }
 
+/* HP: pop-up form menjadi lembar yang naik dari bawah, dengan baris tombol yang menempel di dasarnya. */
+@media (max-width: 639px) {
+  .modal-layer {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-layer > * {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    border: 0;
+    border-radius: 24px 24px 0 0;
+    padding: 0 20px calc(20px + env(safe-area-inset-bottom));
+    box-shadow: 0 -12px 40px rgb(16 33 25 / 0.18);
+    overscroll-behavior: contain;
+  }
+  /* Judul pop-up jadi kepala lembar dengan garis bawah selebar lembar. */
+  .modal-layer > * > :is(h2, div:first-child:has(> h2)) {
+    margin: 0 -20px 20px;
+    padding: 22px 20px 16px;
+    border-bottom: 1px solid #e6ede9;
+    font-size: 19px;
+  }
+  .modal-layer > * > :is(h2, div:first-child:has(> h2)) h2 {
+    font-size: 19px;
+  }
+
+  /* Baris tombol terakhir: menempel di dasar lembar, latar sedikit abu, garis di atasnya. */
+  .sheet-body > * > div:last-child:has(> button):not(:has(> :not(button, a))),
+  .modal-layer > * > div:last-child:has(> button):not(:has(> :not(button, a))),
+  .modal-layer > * > form:last-child > div:last-child:has(> button):not(:has(> :not(button, a))) {
+    position: sticky;
+    bottom: calc(-20px - env(safe-area-inset-bottom));
+    z-index: 1;
+    margin: 20px -20px calc(-20px - env(safe-area-inset-bottom));
+    padding: 14px 20px calc(14px + env(safe-area-inset-bottom));
+    background: #f7faf8;
+    border-top: 1px solid #e6ede9;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  :is(.sheet-body > * > div:last-child, .modal-layer > * > div:last-child, .modal-layer > * > form:last-child > div:last-child):has(> button):not(:has(> :not(button, a))) > button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 96px;
+    min-height: 48px;
+    padding-inline: 22px;
+    font-size: 16px;
+  }
+}
+/* Layar lebar: baris tombol pop-up juga menempel di dasar, supaya tetap terlihat di form yang panjang. */
+@media (min-width: 640px) {
+  .sheet-body > * > div:last-child:has(> button):not(:has(> :not(button, a))) {
+    position: sticky;
+    bottom: -20px;
+    z-index: 1;
+    margin: 20px -20px -20px;
+    padding: 14px 20px;
+    background: #f7faf8;
+    border-top: 1px solid #e6ede9;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 639px) and (prefers-reduced-motion: no-preference) {
+  .sheet-rise,
+  .modal-layer > * {
+    animation: sheet-up 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* HP: aksi utama di area jempol, tepat di atas menu bawah.
+   .fab-slot  = tombol bulat "+" di kanan bawah (halaman daftar).
+   .dock-slot = bilah tombol selebar menu bawah (halaman detail). */
+@media (max-width: 639px) {
+  /* Tombolnya melayang, jadi wadahnya tidak boleh memakan jarak di kepala halaman. */
+  .fab-slot {
+    display: contents;
+  }
+  /* Tombol berlabel ("+ Tambah Siswa"), supaya jelas apa yang ditambah. */
+  .fab-slot > :is(button, a) {
+    position: fixed;
+    right: 20px;
+    bottom: calc(100px + env(safe-area-inset-bottom));
+    z-index: 35;
+    height: 52px;
+    min-height: 52px;
+    padding: 0 22px 0 18px;
+    border-radius: 999px;
+    font-size: 16px;
+    gap: 8px;
+    box-shadow:
+      0 10px 24px rgb(23 64 44 / 0.3),
+      inset 0 1px 0 rgb(255 255 255 / 0.16);
+  }
+  .fab-slot > :is(button, a) svg {
+    width: 20px;
+    height: 20px;
+  }
+  .dock-slot {
+    position: fixed;
+    left: 24px;
+    right: 24px;
+    bottom: calc(96px + env(safe-area-inset-bottom));
+    z-index: 35;
+    max-width: 420px;
+    margin: 0 auto;
+    padding: 8px;
+    border-radius: 22px;
+    border: 1px solid rgb(255 255 255 / 0.8);
+    background: rgb(255 255 255 / 0.86);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow:
+      0 0 0 1px rgb(23 64 44 / 0.06),
+      0 10px 28px rgb(23 64 44 / 0.16);
+  }
+  .dock-slot > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  /* Ruang di dasar halaman agar isi terakhir tidak tertutup tombolnya. */
+  main:has(.fab-slot, .dock-slot) {
+    padding-bottom: 76px;
+  }
+  /* Saat mengetik, ikut menyingkir bersama menu bawah. */
+  body:has(:is(input:not([type='checkbox'], [type='radio']), textarea):focus) :is(.fab-slot, .dock-slot) {
+    display: none;
+  }
+}
+
+/* HP: bila aksi utama sudah pindah ke bawah, tombol "…" sisanya duduk di samping judul. */
+@media (max-width: 639px) {
+  .page-header:has(.header-compact) {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .page-header:has(.header-compact) > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .page-header:has(.header-compact) > div:last-child {
+    width: auto;
+    flex: none;
+    padding-top: 2px;
+  }
+}
+
+/* Baris tombol simpan yang menempel di dasar layar pada form panjang dan halaman detail:
+   di HP di atas menu bawah; saat mengetik menu itu menyingkir. */
+.sticky-save,
+.form-page div:has(> button[type='submit']):has(> button[type='button']) {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 0.8);
+  background: rgb(255 255 255 / 0.86);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 0 0 1px rgb(23 64 44 / 0.06),
+    0 10px 28px rgb(23 64 44 / 0.14);
+}
+@media (max-width: 767px) {
+  .sticky-save,
+  .form-page div:has(> button[type='submit']):has(> button[type='button']) {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  :is(.sticky-save, .form-page div:has(> button[type='submit']):has(> button[type='button'])) > * {
+    flex: 1 1 0;
+  }
+  body:has(:is(input:not([type='checkbox'], [type='radio']), textarea):focus)
+    :is(.sticky-save, .form-page div:has(> button[type='submit']):has(> button[type='button'])) {
+    bottom: 8px;
+  }
+}
+
+/* HP, form absen di detail sesi: menu bawah disembunyikan, tombol Simpan menempel rata di dasar layar. */
+@media (max-width: 767px) {
+  .sticky-save.save-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0 !important;
+    z-index: 40;
+    margin: 0;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid #e1e8e4;
+    border-radius: 0;
+    background: #f7faf8;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 -6px 20px rgb(16 33 25 / 0.06);
+  }
+  body:has(.save-dock) .phone-nav {
+    display: none !important;
+  }
+  main:has(.save-dock) {
+    padding-bottom: 84px;
+  }
+}
+
+/* Tombol "+ Tambah" sebaris dengan judul bagian, juga di HP. */
+div:has(> .section-add) {
+  width: auto;
+}
+
+/* Kolom isian yang sedang diisi: garis hijau dengan lingkar lembut, seperti di aplikasi HP. */
+:is(form, [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range']), textarea):focus,
+button[role='combobox'][aria-expanded='true'] {
+  border-color: var(--brand) !important;
+  box-shadow: 0 0 0 4px rgb(31 93 64 / 0.12);
+  outline: none;
+}
+
 /* Login: the preview settles in once, then attendance gets ticked off. */
 @media (prefers-reduced-motion: no-preference) {
   .login-rise {
@@ -260,18 +480,20 @@ select {
   mask-image: linear-gradient(#000 72%, transparent);
 }
 
-/* HP: bar atas putih penuh, supaya isi halaman tidak berantakan di baliknya. */
+/* HP: bar atas dari kaca buram, cukup pekat agar isi halaman di baliknya tidak mengganggu. */
 @media (max-width: 767px) {
   .glass-fade::before {
     inset: 0;
-    background: #fff;
-    border-bottom: 1px solid rgb(23 64 44 / 0.08);
+    background: linear-gradient(180deg, rgb(244 249 246 / 0.86), rgb(240 247 243 / 0.74));
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
+    border-bottom: 1px solid rgb(23 64 44 / 0.07);
     -webkit-mask-image: none;
     mask-image: none;
   }
   .glass-fade .glass {
-    background: #edf4f0;
-    border-color: transparent;
+    background: rgb(255 255 255 / 0.6);
+    border-color: rgb(255 255 255 / 0.7);
     box-shadow: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -293,5 +515,22 @@ select {
     background: #fff;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+/* Tab halaman menempel tepat di bawah bilah atas HP (tinggi 60px + area aman). */
+@media (max-width: 767px) {
+  .page-tabs {
+    position: sticky;
+    top: calc(60px + env(safe-area-inset-top));
+    z-index: 15;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    transition: background-color 150ms;
+  }
+  .page-tabs[data-stuck] {
+    background: rgb(240 247 243 / 0.86);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
   }
 }

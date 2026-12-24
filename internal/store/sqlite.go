@@ -376,7 +376,7 @@ CREATE TABLE IF NOT EXISTS class_schedules (
 );
 CREATE INDEX IF NOT EXISTS idx_class_schedules_class ON class_schedules(class_id);
 `
-	if _, err := s.db.Exec(schema); err != nil {
+	if _, err := s.db.Exec(schema + notificationsSchema); err != nil {
 		return fmt.Errorf("exec schema: %w", err)
 	}
 	// Safe additive column migration for existing databases

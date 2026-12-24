@@ -162,6 +162,9 @@ func (s *SQLiteStore) ScheduleMakeup(ctx context.Context, actorID, makeupID stri
 	if err := logAudit(tx, actorID, "SCHEDULE_MAKEUP", lesson.ID, "Menjadwalkan sesi pengganti "+student); err != nil {
 		return ScheduleMakeupResult{}, err
 	}
+	if err := notifyLessonsScheduledTx(ctx, tx, actorID, in.TeacherID, Lesson{ID: lesson.ID, Title: lesson.Title, StartsAt: sISO}, 1, "menjadwalkan sesi pengganti "+student); err != nil {
+		return ScheduleMakeupResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return ScheduleMakeupResult{}, err
 	}

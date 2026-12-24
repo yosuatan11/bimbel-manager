@@ -1,23 +1,26 @@
-import { ArrowLeft, ChevronDown, Ellipsis, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Ellipsis, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { Button, PageHeader } from './ui'
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([type=hidden]):not([hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])'
+  'a[href], button:not([disabled]), input:not([type=hidden]):not([hidden]):not([disabled]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled])'
 
 /**
- * Pop-up untuk form pendek (sampai sekitar 7 isian); layar penuh di HP.
+ * Pop-up untuk form pendek (sampai sekitar 7 isian); di HP menjadi lembar dari bawah.
  * Form yang lebih panjang memakai FormPage.
  */
 export function FormModal({
   title,
+  subtitle,
   onClose,
   onDirty,
   wide = false,
   children,
 }: {
   title: string
+  /** Satu kalimat pendek di bawah judul. */
+  subtitle?: string
   onClose: () => void
   onDirty: (dirty: boolean) => void
   wide?: boolean
@@ -35,7 +38,7 @@ export function FormModal({
     if (box && !box.contains(document.activeElement)) {
       // Di HP jangan langsung memunculkan keyboard.
       const field = window.matchMedia('(min-width: 640px)').matches
-        ? box.querySelector<HTMLElement>('form input:not([type=hidden]):not([hidden]):not([type=checkbox]), form select, form textarea')
+        ? box.querySelector<HTMLElement>('form input:not([type=hidden]):not([hidden]):not([type=checkbox]), form [role=combobox], form textarea')
         : null
       ;(field ?? box).focus()
     }
@@ -77,7 +80,11 @@ export function FormModal({
   return (
     <div
       ref={layerRef}
-      className="fixed inset-0 z-50 m-0! flex items-stretch justify-center bg-black/30 backdrop-blur-[1px] sm:items-center sm:p-4"
+      onClick={(e) => {
+        // HP: ketuk area gelap di luar lembar untuk menutup (tetap ditanya bila ada isian).
+        if (e.target === e.currentTarget && isPhone()) onClose()
+      }}
+      className="fixed inset-0 z-50 m-0! flex items-end justify-center bg-black/30 backdrop-blur-[1px] sm:items-center sm:p-4"
     >
       <div
         ref={boxRef}
@@ -86,23 +93,84 @@ export function FormModal({
         aria-labelledby={titleId}
         tabIndex={-1}
         onChange={() => onDirty(true)}
-        className={`flex w-full flex-col bg-white outline-none sm:max-h-[90vh] sm:rounded-[20px] sm:shadow-xl ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'}`}
+        className={`sheet-rise flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[24px] bg-white shadow-[0_-12px_40px_rgba(16,33,25,0.18)] outline-none sm:max-h-[90vh] sm:rounded-[20px] sm:shadow-xl ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'}`}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[#e6ede9] py-3 pl-5 pr-3">
-          <h2 id={titleId} className="min-w-0 break-words text-[17px] font-bold tracking-tight">
+        <SheetHeader boxRef={boxRef} onClose={onClose}>
+          <h2 id={titleId} className="break-words text-[19px] font-bold leading-tight tracking-tight sm:text-[17px]">
             {title}
           </h2>
-          <button
-            type="button"
-            aria-label="Tutup"
-            onClick={onClose}
-            className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-xl text-[#4a5a51] hover:bg-[#f1f7f3]"
-          >
-            <X size={20} aria-hidden />
-          </button>
+          {subtitle && <p className="mt-1 text-[14px] text-[#5d6b63] sm:text-[13.5px]">{subtitle}</p>}
+        </SheetHeader>
+        <div className="sheet-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 pb-[calc(20px+env(safe-area-inset-bottom))] sm:pb-5">
+          {children}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
       </div>
+    </div>
+  )
+}
+
+function isPhone() {
+  return !window.matchMedia('(min-width: 640px)').matches
+}
+
+/**
+ * Kepala lembar: judul dan tombol tutup. Di HP kepala ini juga pegangan: ditarik ke bawah lebih dari
+ * sepertiga tinggi lembar, atau dikibas cepat, untuk menutup; selain itu lembar kembali ke tempatnya.
+ */
+function SheetHeader({
+  boxRef,
+  onClose,
+  children,
+}: {
+  boxRef: RefObject<HTMLDivElement | null>
+  onClose: () => void
+  children: ReactNode
+}) {
+  const drag = useRef<{ y: number; t: number; dy: number } | null>(null)
+  const settle = (el: HTMLElement) => {
+    el.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
+    el.style.transform = ''
+  }
+  return (
+    <div
+      onPointerDown={(e) => {
+        const el = boxRef.current
+        if (!el || !isPhone() || (e.target as HTMLElement).closest('button')) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        el.style.transition = 'none'
+        drag.current = { y: e.clientY, t: e.timeStamp, dy: 0 }
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current
+        const el = boxRef.current
+        if (!d || !el) return
+        d.dy = Math.max(0, e.clientY - d.y)
+        el.style.transform = `translateY(${d.dy}px)`
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current
+        const el = boxRef.current
+        drag.current = null
+        if (!d || !el) return
+        const fast = d.dy / Math.max(1, e.timeStamp - d.t) > 0.6
+        settle(el)
+        if (d.dy > el.offsetHeight / 3 || (fast && d.dy > 40)) onClose()
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+        if (boxRef.current) settle(boxRef.current)
+      }}
+      className="flex shrink-0 touch-none items-start justify-between sm:items-center gap-3 border-b border-[#e6ede9] py-4 pl-5 pr-3 sm:touch-auto sm:py-3"
+    >
+      <div className="min-w-0 pt-1.5 sm:pt-0">{children}</div>
+      <button
+        type="button"
+        aria-label="Tutup"
+        onClick={onClose}
+        className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-xl text-[#4a5a51] hover:bg-[#f1f7f3]"
+      >
+        <X size={22} aria-hidden />
+      </button>
     </div>
   )
 }
@@ -119,7 +187,22 @@ export function BackLink({ onClick, children }: { onClick: () => void; children:
   )
 }
 
-/** Halaman sendiri untuk form panjang. */
+/** Lebar layar HP (di bawah 640px), ikut berubah saat jendela diubah ukurannya. */
+export function useIsPhone() {
+  const [phone, setPhone] = useState(isPhone)
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 640px)')
+    const on = () => setPhone(!mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return phone
+}
+
+/**
+ * Form panjang: halaman sendiri di layar lebar; di HP menjadi lembar dari bawah yang sama dengan FormModal,
+ * di atas halaman asalnya.
+ */
 export function FormPage({
   title,
   subtitle,
@@ -133,11 +216,19 @@ export function FormPage({
   onBack: () => void
   children: ReactNode
 }) {
+  const phone = useIsPhone()
+  if (phone) {
+    return (
+      <FormModal title={title} subtitle={subtitle} onClose={onBack} onDirty={() => {}}>
+        {children}
+      </FormModal>
+    )
+  }
   return (
-    <div className="max-w-4xl space-y-4">
+    <div className="max-w-6xl space-y-4">
       <BackLink onClick={onBack}>{back}</BackLink>
       <PageHeader title={title} subtitle={subtitle} />
-      <section className="rounded-[20px] border border-white bg-white/80 p-5 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] sm:p-6">
+      <section className="form-page rounded-[20px] border border-white bg-white/80 p-5 shadow-[0_0_0_1px_rgba(23,64,44,0.05),0_8px_24px_rgba(23,64,44,0.06)] sm:p-6">
         {children}
       </section>
     </div>
@@ -193,6 +284,42 @@ export function MoreMenu({
   }, [open])
 
   if (actions.length === 0) return null
+  // Satu aksi saja tidak perlu disembunyikan di menu: tampilkan langsung.
+  if (actions.length === 1) {
+    const a = actions[0]
+    const what = name ? `${a.label}: ${name.replace(/^Aksi (\w+ )?/, '')}` : a.label
+    if (a.href) {
+      return (
+        <a
+          href={a.href}
+          download
+          className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#dce3df] bg-white px-3.5 text-[14.5px] font-semibold text-[#141c18] hover:bg-[#f4f8f5]"
+        >
+          {a.icon} {a.label}
+        </a>
+      )
+    }
+    if (compact && a.danger) {
+      return (
+        <button
+          type="button"
+          aria-label={what}
+          title={a.label}
+          onClick={a.onSelect}
+          className={`grid shrink-0 cursor-pointer place-items-center rounded-xl text-[#6b7a71] transition-colors hover:bg-[#fdecea] hover:text-[#a32a20] ${
+            size === 'sm' ? 'h-11 w-11 sm:h-9 sm:w-9' : 'h-11 w-11'
+          }`}
+        >
+          {a.icon ?? <Trash2 size={18} aria-hidden />}
+        </button>
+      )
+    }
+    return (
+      <Button type="button" size={size} variant="secondary" onClick={a.onSelect}>
+        {a.icon} {a.label}
+      </Button>
+    )
+  }
   return (
     <div ref={ref} className="relative">
       <Button
@@ -246,10 +373,29 @@ export function MoreMenu({
   )
 }
 
-/** Aksi di kepala halaman: berjajar di layar lebar; di HP tinggal aksi utama dan satu tombol "Lainnya". */
-export function HeaderActions({ more, children }: { more: MenuAction[]; children: ReactNode }) {
+/**
+ * Aksi di kepala halaman: berjajar di layar lebar; di HP aksi lain masuk tombol "Lainnya".
+ * Aksi utama di HP ditaruh di area jempol:
+ * - `fab`: tombol bulat "+" di kanan bawah, untuk menambah sesuatu di halaman daftar;
+ * - `dock`: bilah di bawah layar, untuk aksi utama halaman detail.
+ */
+export function HeaderActions({
+  more,
+  placement = 'inline',
+  children,
+}: {
+  more: MenuAction[]
+  /** `compact`: tanpa aksi utama di kepala; di HP sisanya jadi "…" di samping judul. */
+  placement?: 'inline' | 'fab' | 'dock' | 'compact'
+  children?: ReactNode
+}) {
   return (
-    <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
+    <div
+      className={`flex items-center gap-2 sm:w-auto sm:flex-wrap ${
+        // Ikon "…" muat di samping judul; satu tombol berteks diletakkan di bawah judul.
+        placement === 'inline' ? 'w-full' : more.length > 1 ? 'header-compact' : ''
+      }`}
+    >
       {more.map((a) =>
         a.href ? (
           <a
@@ -266,9 +412,21 @@ export function HeaderActions({ more, children }: { more: MenuAction[]; children
           </Button>
         ),
       )}
-      <div className="flex gap-2 max-sm:min-w-0 max-sm:flex-1 max-sm:[&>button]:flex-1">{children}</div>
+      {placement !== 'compact' && (
+      <div
+        className={
+          placement === 'fab'
+            ? 'fab-slot flex gap-2'
+            : placement === 'dock'
+              ? 'dock-slot flex gap-2'
+              : 'flex gap-2 max-sm:min-w-0 max-sm:flex-1 max-sm:[&>button]:flex-1'
+        }
+      >
+        {children}
+      </div>
+      )}
       <div className="sm:hidden">
-        <MoreMenu actions={more} />
+        {placement === 'inline' ? <MoreMenu actions={more} /> : <MoreMenu compact name="Aksi lainnya" actions={more} />}
       </div>
     </div>
   )

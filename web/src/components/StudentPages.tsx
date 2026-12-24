@@ -1,7 +1,7 @@
-import { ChevronRight, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import type { ClassGroup, Cycle, Student } from '../api'
 import { MoreMenu } from './FormLayer'
-import { Badge, Button, fmtNum, Panel } from './ui'
+import { Badge, Button, fmtNum, Panel, RowAction, SectionAdd, Select } from './ui'
 
 export type StudentFilter = 'ALL' | 'UNPAID' | 'LOW' | 'PAUSED' | 'NONE'
 
@@ -114,18 +114,18 @@ export function StudentList({
               className={`${field} w-full pl-10 pr-3 sm:w-64`}
             />
           </span>
-          <select
+          <Select
             aria-label="Saring status"
             value={filter}
             onChange={(e) => onFilter(e.target.value as StudentFilter)}
-            className={`${field} w-full px-3 sm:w-auto`}
+            className="h-11 w-full sm:w-48"
           >
             {FILTERS.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       }
     >
@@ -140,7 +140,7 @@ export function StudentList({
               <button
                 type="button"
                 onClick={() => onOpen(s.id)}
-                className="group grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_20px] items-center gap-x-4 gap-y-3 px-5 py-4 text-left text-[14.5px] transition-colors hover:bg-[#f1f7f3] lg:grid-cols-[minmax(0,1.1fr)_minmax(0,2.4fr)_20px]"
+                className="group grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 px-5 py-4 text-left text-[14.5px] transition-colors hover:bg-[#f1f7f3] lg:grid-cols-[minmax(0,1.1fr)_minmax(0,2.4fr)_auto]"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <span
@@ -160,11 +160,9 @@ export function StudentList({
                     </span>
                   </span>
                 </span>
-                <ChevronRight
-                  size={19}
-                  aria-hidden
-                  className="text-[#7d8c84] transition-transform group-hover:translate-x-0.5 lg:order-last"
-                />
+                <span className="lg:order-last">
+                  <RowAction>Detail</RowAction>
+                </span>
                 <span className="col-span-2 space-y-3 lg:col-span-1">
                   {running.length === 0 && <span className="text-[#5d6b63]">Tidak ada paket berjalan</span>}
                   {running.map((c) => (
@@ -301,6 +299,7 @@ export function StudentDetail({
   isOwner,
   isStaff,
   handlers,
+  onAdd,
 }: {
   student: Student
   cycles: Cycle[]
@@ -308,6 +307,8 @@ export function StudentDetail({
   isOwner: boolean
   isStaff: boolean
   handlers: CycleHandlers
+  /** Tambah paket (atau jadikan siswa tetap, bila masih trial). */
+  onAdd?: () => void
 }) {
   const own = cycles.filter((c) => c.studentId === s.id)
   const running = own.filter((c) => !isPast(c))
@@ -334,10 +335,25 @@ export function StudentDetail({
             </div>
           ))}
       </dl>
-      <Panel title="Paket Berjalan">
+      <Panel
+        title="Paket Berjalan"
+        action={
+          onAdd &&
+          (s.isTrial ? (
+            <SectionAdd label="Jadikan Siswa" plus={false} onClick={onAdd} />
+          ) : (
+            <SectionAdd name="Tambah paket" onClick={onAdd} />
+          ))
+        }
+      >
         <div className="-m-5">
           {running.map(card)}
-          {running.length === 0 && <p className="p-5 text-[14.5px] text-[#5d6b63]">Tidak ada paket berjalan.</p>}
+          {running.length === 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-5 text-[14.5px] text-[#5d6b63]">
+              Tidak ada paket berjalan.
+              {onAdd && !s.isTrial && <SectionAdd label="Tambah Paket" onClick={onAdd} />}
+            </div>
+          )}
         </div>
       </Panel>
       {past.length > 0 && (

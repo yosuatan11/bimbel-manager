@@ -255,6 +255,9 @@ func (s *SQLiteStore) SaveInvoiceProof(ctx context.Context, studentID, invoiceID
 	if err := logAudit(tx, "parent:"+studentID, "UPLOAD_INVOICE_PROOF", invoiceID, "Wali mengunggah bukti transfer untuk tagihan "+invNo); err != nil {
 		return err
 	}
+	if err := notifyInvoiceProofTx(ctx, tx, studentID, invoiceID, invNo); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

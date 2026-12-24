@@ -264,6 +264,11 @@ func (s *SQLiteStore) CreateExamScore(ctx context.Context, u User, in CreateExam
 	if err := logAudit(tx, u.ID, "CREATE_EXAM_SCORE", id, fmt.Sprintf("Mencatat nilai %s %s (%d) untuk %s", in.ExamType, in.Subject, in.Score, stuName)); err != nil {
 		return ExamScore{}, err
 	}
+	if status == "PENDING" {
+		if err := notifyExamScoreTx(ctx, tx, u.ID, id, stuName, in.ExamType, in.Subject); err != nil {
+			return ExamScore{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return ExamScore{}, err
 	}
@@ -296,6 +301,9 @@ func (s *SQLiteStore) ApproveExamScore(ctx context.Context, actorID, id string) 
 		return domain.NewBusinessError("Catatan nilai tidak ditemukan atau sudah disetujui.")
 	}
 	if err := logAudit(tx, actorID, "APPROVE_EXAM_SCORE", id, "Menyetujui catatan nilai ujian"); err != nil {
+		return err
+	}
+	if err := notifyExamApprovedTx(ctx, tx, actorID, id); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowRightLeft,
   Bell,
   BookOpen,
+  CalendarPlus,
+  CalendarX,
+  Check,
   ChevronDown,
+  ClipboardList,
+  CreditCard,
+  FilePenLine,
+  FileText,
+  UserPlus,
+  Wallet,
   ChevronRight,
   KeyRound,
   LogOut,
@@ -13,7 +23,8 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { fmtNum } from './ui'
+import type { AppNotification, NotificationList } from '../api'
+import { fmtNum, WIB_TZ, wibDateKey, wibTodayYMD } from './ui'
 
 export interface NavEntry {
   label: string
@@ -25,12 +36,6 @@ export interface NavEntry {
 export interface NavGroup {
   title: string
   items: NavEntry[]
-}
-export interface Notice {
-  key: string
-  count: number
-  label: string
-  onClick: () => void
 }
 export interface SearchResult {
   key: string
@@ -362,19 +367,57 @@ export function PhoneNav({ groups, primary }: { groups: NavGroup[]; primary: str
   )
 }
 
-function NoticeBell({ notices }: { notices: Notice[] }) {
-  const total = notices.reduce((a, n) => a + n.count, 0)
+const NOTICE_LOOK: Record<string, { icon: LucideIcon; tone: string }> = {
+  INVOICE_PROOF: { icon: CreditCard, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+  REPORT_SUBMITTED: { icon: FileText, tone: 'bg-[#eaedfb] text-[#3b4aa0]' },
+  REPORT_APPROVED: { icon: Check, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+  REPORT_REVISION: { icon: FilePenLine, tone: 'bg-[#fdf0dc] text-[#8a4b06]' },
+  LESSON_CANCELLED: { icon: CalendarX, tone: 'bg-[#fdecea] text-[#a32a20]' },
+  LESSON_SCHEDULED: { icon: CalendarPlus, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+  LESSONS_TRANSFERRED: { icon: ArrowRightLeft, tone: 'bg-[#eaedfb] text-[#3b4aa0]' },
+  PAYOUT: { icon: Wallet, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+  EXAM_SCORE: { icon: ClipboardList, tone: 'bg-[#eaedfb] text-[#3b4aa0]' },
+  EXAM_APPROVED: { icon: Check, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+  ENROLL: { icon: UserPlus, tone: 'bg-[#e2f1e8] text-[#1f5d40]' },
+}
+
+/** "Baru saja", "5 menit lalu", "2 jam lalu", "Kemarin 16.20", "Sen, 22 Des". */
+function noticeTime(iso: string) {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
+  const key = wibDateKey(iso)
+  const today = wibTodayYMD()
+  const clock = new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: WIB_TZ })
+  if (mins < 1) return 'Baru saja'
+  if (mins < 60) return `${mins} menit lalu`
+  if (key === today) return `${Math.floor(mins / 60)} jam lalu`
+  const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)
+  if (key === yesterday) return `Kemarin ${clock}`
+  return new Date(iso).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: WIB_TZ })
+}
+
+function NoticeBell({
+  data,
+  onOpen,
+  onReadAll,
+}: {
+  data: NotificationList
+  onOpen: (n: AppNotification) => void
+  onReadAll: () => void
+}) {
+  const { items, unread } = data
+  const today = wibTodayYMD()
+  const firstOlder = items.findIndex((n) => wibDateKey(n.createdAt) !== today)
   return (
     <Popover
-      label={total > 0 ? `Notifikasi, ${fmtNum(total)} perlu tindakan` : 'Notifikasi'}
+      label={unread > 0 ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi'}
       triggerClass="glass relative grid h-11 w-11 place-items-center md:h-12 md:w-12 rounded-full text-[#2b3a32] transition-colors hover:text-[#1f5d40]"
-      panelClass="right-0 top-[calc(100%+8px)] w-[300px]"
+      panelClass="-right-14 top-[calc(100%+8px)] w-[min(360px,calc(100vw-24px))] md:right-0 md:w-[380px] max-h-[min(72vh,600px)] overflow-y-auto overscroll-contain"
       trigger={
         <>
           <Bell size={20} aria-hidden />
-          {total > 0 && (
+          {unread > 0 && (
             <span className="tabular absolute -right-1 -top-1 grid h-[19px] min-w-[19px] md:h-[21px] md:min-w-[21px] place-items-center rounded-full bg-[#d3281e] px-1 text-[12px] font-bold text-white">
-              {total > 99 ? '99+' : total}
+              {unread > 9 ? '9+' : unread}
             </span>
           )}
         </>
@@ -382,26 +425,58 @@ function NoticeBell({ notices }: { notices: Notice[] }) {
     >
       {(close) => (
         <>
-          <div className="px-3 pb-1.5 pt-2 text-[15px] font-bold">Perlu tindakan</div>
-          {total === 0 && <p className="px-3 pb-3 text-[14.5px] text-[#5d6b63]">Semua sudah beres.</p>}
-          {notices
-            .filter((n) => n.count > 0)
-            .map((n) => (
+          <div className="flex min-h-[44px] items-center justify-between gap-3 pl-3 pr-1">
+            <span className="text-[15px] font-bold">Notifikasi</span>
+            {unread > 0 && (
               <button
-                key={n.key}
                 type="button"
-                onClick={() => {
-                  close()
-                  n.onClick()
-                }}
-                className="flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 text-left text-[14.5px] hover:bg-[#f1f5f2]"
+                onClick={onReadAll}
+                className="min-h-[40px] cursor-pointer rounded-lg px-2 text-[13.5px] font-semibold text-[#1f5d40] hover:bg-[#eaf3ee]"
               >
-                <span className="tabular min-w-[26px] rounded-lg bg-[#fbe3c4] px-1.5 py-0.5 text-center text-[13.5px] font-bold text-[#7c4306]">
-                  {fmtNum(n.count)}
-                </span>
-                {n.label}
+                Tandai semua dibaca
               </button>
-            ))}
+            )}
+          </div>
+          {items.length === 0 && <p className="px-3 pb-3 text-[14.5px] text-[#5d6b63]">Belum ada notifikasi.</p>}
+          {items.map((n, i) => {
+            const look = NOTICE_LOOK[n.kind] ?? { icon: Bell, tone: 'bg-[#eaf0ec] text-[#46544c]' }
+            const Icon = look.icon
+            const fresh = !n.readAt
+            const group = i === 0 && firstOlder !== 0 ? 'Hari ini' : i === firstOlder ? 'Sebelumnya' : ''
+            return (
+              <div key={n.id}>
+                {group && <div className="px-3 pb-1 pt-2 text-[12.5px] font-semibold text-[#6b7a71]">{group}</div>}
+                <button
+                  type="button"
+                  onClick={() => {
+                    close()
+                    onOpen(n)
+                  }}
+                  className={`flex w-full cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[#eef4f0] ${
+                    fresh ? 'bg-[#f3f8f5]' : ''
+                  }`}
+                >
+                  <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-[10px] ${look.tone}`}>
+                    <Icon size={18} aria-hidden />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-[14px] leading-[1.4] text-[#141c18] ${fresh ? '' : 'text-[#3b4a42]'}`}>
+                      {n.actor && <b className="font-semibold">{n.actor}</b>} {n.verb}
+                      {n.subject && (
+                        <>
+                          {' '}
+                          <b className="font-semibold">{n.subject}</b>
+                        </>
+                      )}
+                      {n.extra && <span className="text-[#5d6b63]"> {n.extra}</span>}
+                    </span>
+                    <span className="mt-0.5 block text-[12.5px] text-[#6b7a71]">{noticeTime(n.createdAt)}</span>
+                  </span>
+                  {fresh && <span aria-label="Belum dibaca" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#2e8b5e]" />}
+                </button>
+              </div>
+            )
+          })}
         </>
       )}
     </Popover>
@@ -413,14 +488,18 @@ export function TopBar({
   query,
   onQuery,
   results,
-  notices,
+  notifications,
+  onOpenNotification,
+  onReadAllNotifications,
   account,
 }: {
   title: string
   query: string
   onQuery: (v: string) => void
   results: SearchResult[]
-  notices: Notice[]
+  notifications: NotificationList
+  onOpenNotification: (n: AppNotification) => void
+  onReadAllNotifications: () => void
   account: Account
 }) {
   // Di HP pencarian cukup satu ikon, supaya bar atas tidak memakan dua baris.
@@ -460,7 +539,7 @@ export function TopBar({
           {searching ? <X size={20} aria-hidden /> : <Search size={20} aria-hidden />}
         </button>
         <div className={`${searching ? 'max-md:hidden' : ''} flex shrink-0 items-center gap-2.5`}>
-        <NoticeBell notices={notices} />
+        <NoticeBell data={notifications} onOpen={onOpenNotification} onReadAll={onReadAllNotifications} />
         <Popover
           label={`Akun ${account.name}`}
           triggerClass="glass flex h-11 items-center gap-2.5 rounded-full p-px md:h-12 md:p-[3px] text-left md:pr-4"

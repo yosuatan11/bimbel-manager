@@ -664,6 +664,28 @@ func (h *Handler) getParentPortal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
+func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request) {
+	out, err := h.store.ListNotifications(r.Context(), currentUser(r).ID, 30)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// readNotifications: {"ids": [...]} menandai yang dipilih, tanpa ids menandai semuanya.
+func (h *Handler) readNotifications(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	_ = decodeJSON(r, &body)
+	if err := h.store.MarkNotificationsRead(r.Context(), currentUser(r).ID, body.IDs); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (h *Handler) listAudit(w http.ResponseWriter, r *http.Request) {
 	out, err := h.store.ListAuditEvents(r.Context(), 100)
 	if err != nil {

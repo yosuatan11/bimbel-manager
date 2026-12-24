@@ -390,6 +390,9 @@ func (s *SQLiteStore) CreateLesson(ctx context.Context, actorID string, in Creat
 	if err := logAudit(tx, actorID, "CREATE_LESSON", created[0].ID, fmt.Sprintf("Membuat %d jadwal sesi %s", len(created), in.Title)); err != nil {
 		return CreateLessonResult{}, err
 	}
+	if err := notifyLessonsScheduledTx(ctx, tx, actorID, in.TeacherID, created[0], len(created), "menjadwalkan sesi"); err != nil {
+		return CreateLessonResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return CreateLessonResult{}, err
 	}
@@ -421,6 +424,9 @@ func (s *SQLiteStore) CancelLesson(ctx context.Context, actorID, lessonID, reaso
 		return domain.NewBusinessError("Hanya jadwal berstatus SCHEDULED yang dapat dibatalkan.")
 	}
 	if err := logAudit(tx, actorID, "CANCEL_LESSON", lessonID, "Membatalkan sesi: "+reason); err != nil {
+		return err
+	}
+	if err := notifyLessonCancelledTx(ctx, tx, actorID, lessonID, reason); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -732,6 +738,14 @@ func (s *SQLiteStore) TransferTeacherLessons(ctx context.Context, actorID, fromT
 	if err := logAudit(tx, actorID, "TRANSFER_TEACHER_LESSONS", fromTeacherID,
 		fmt.Sprintf("Memindahkan %d sesi terjadwal ke guru %s", n, in.ToTeacherID)); err != nil {
 		return 0, err
+	}
+	if n > 0 {
+		if err := notifyTx(ctx, tx, otherUser(in.ToTeacherID, actorID), notice{
+			Kind: "LESSONS_TRANSFERRED", Actor: userNameTx(ctx, tx, actorID), Verb: fmt.Sprintf("memindahkan %d sesi", n),
+			Subject: userNameTx(ctx, tx, fromTeacherID), Extra: "ke jadwalmu", Link: "lessons",
+		}); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

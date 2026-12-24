@@ -227,7 +227,7 @@ func submitReportTx(ctx context.Context, tx *sql.Tx, actorID, reportID string) e
 	if err := logAudit(tx, actorID, "SUBMIT_REPORT", reportID, "Mengajukan laporan untuk review"); err != nil {
 		return err
 	}
-	return nil
+	return notifyReportSubmittedTx(ctx, tx, actorID, lessonID)
 }
 
 func (s *SQLiteStore) ReviewReport(ctx context.Context, actorID, reportID, decision, note string) error {
@@ -264,6 +264,15 @@ func (s *SQLiteStore) ReviewReport(ctx context.Context, actorID, reportID, decis
 	if err := logAudit(tx, actorID, "REVIEW_REPORT", reportID, "Review laporan: "+decision); err != nil {
 		return err
 	}
+	var lessonID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT p.lesson_id FROM reports r JOIN participations p ON p.id = r.participation_id WHERE r.id = ?
+	`, reportID).Scan(&lessonID); err != nil {
+		return err
+	}
+	if err := notifyReportReviewedTx(ctx, tx, actorID, lessonID, decision, note); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -279,6 +288,24 @@ func (s *SQLiteStore) ApproveSubmittedReports(ctx context.Context, actorID, less
 	}
 	now := nowUTC()
 	lessonID = strings.TrimSpace(lessonID)
+	// Sesi yang laporannya akan disetujui, untuk memberi tahu gurunya masing-masing.
+	lrows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT p.lesson_id FROM reports r JOIN participations p ON p.id = r.participation_id
+		WHERE r.status = 'SUBMITTED' AND (? = '' OR p.lesson_id = ?)
+	`, lessonID, lessonID)
+	if err != nil {
+		return 0, err
+	}
+	var lessonIDs []string
+	for lrows.Next() {
+		var id string
+		if err := lrows.Scan(&id); err != nil {
+			lrows.Close()
+			return 0, err
+		}
+		lessonIDs = append(lessonIDs, id)
+	}
+	lrows.Close()
 	var res sql.Result
 	if lessonID == "" {
 		res, err = tx.ExecContext(ctx, `
@@ -299,6 +326,11 @@ func (s *SQLiteStore) ApproveSubmittedReports(ctx context.Context, actorID, less
 	}
 	n, _ := res.RowsAffected()
 	if n > 0 {
+		for _, lid := range lessonIDs {
+			if err := notifyReportReviewedTx(ctx, tx, actorID, lid, "APPROVED", ""); err != nil {
+				return 0, err
+			}
+		}
 		if err := logAudit(tx, actorID, "APPROVE_REPORTS_BULK", lessonID, fmt.Sprintf("Menyetujui %d laporan sekaligus", n)); err != nil {
 			return 0, err
 		}
@@ -499,6 +531,9 @@ func (s *SQLiteStore) CreatePayout(ctx context.Context, actorID, teacherID, refe
 		return Payout{}, err
 	}
 	if err := logAudit(tx, actorID, "CREATE_PAYOUT", id, fmt.Sprintf("Membayar fee guru Rp %s (%d sesi)", formatIntDots(totalAmount), feeCount)); err != nil {
+		return Payout{}, err
+	}
+	if err := notifyPayoutTx(ctx, tx, actorID, teacherID, totalAmount, feeCount); err != nil {
 		return Payout{}, err
 	}
 	if err := tx.Commit(); err != nil {

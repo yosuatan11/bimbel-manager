@@ -593,6 +593,9 @@ func enrollStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in EnrollS
 		warnings = append(warnings, teacherConflictWarning(conflicts))
 	}
 
+	if err := notifyEnrollTx(ctx, tx, actorID, in.StudentID, stuName, cycName); err != nil {
+		return EnrollResult{}, err
+	}
 	if err := logAudit(tx, actorID, "ENROLL_STUDENT", cid, fmt.Sprintf("Mendaftarkan %s ke %s", stuName, cycName)); err != nil {
 		return EnrollResult{}, err
 	}
