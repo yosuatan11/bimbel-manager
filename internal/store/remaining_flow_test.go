@@ -282,3 +282,69 @@ func TestParentLinkWithoutExpiry(t *testing.T) {
 	_, err = f.st.GetParentPortalByToken(f.ctx, raw)
 	f.wantErr(err, "dicabut")
 }
+
+func TestWizardRegisterPreservesEnrollmentInvoiceDueDate(t *testing.T) {
+	f := newCriticalFixture(t)
+	dueDate := "2027-04-15"
+	res, err := f.st.WizardRegister(f.ctx, f.owner.ID, WizardRegisterInput{
+		Student: StudentInput{Name: "Citra", Level: "SMP 8", GuardianName: "Ibu Citra", GuardianPhone: "0813"},
+		Enrollment: &EnrollStudentInput{
+			TeacherID: f.teacher.ID, Name: "Privat Mat", Price: 400000, Total: 4,
+			DaysOfWeek: []int{1}, StartTime: "16:00", DurationMinutes: 60, Location: "R1",
+		},
+		CreateInvoice:  true,
+		InvoiceDueDate: dueDate,
+	})
+	f.must(err)
+	if res.Invoice == nil || res.Invoice.DueDate != dueDate {
+		t.Fatalf("expected invoice due date %s, got %+v", dueDate, res.Invoice)
+	}
+}
+
+func TestScheduleMakeupWarnsOnStudentConflict(t *testing.T) {
+	f := newCriticalFixture(t)
+	otherTeacher := f.secondTeacher()
+	stu := f.student("Fajar")
+	r1 := f.private(stu)
+	f.pay(r1.Cycle.ID)
+
+	// Give Fajar an open makeup right.
+	early := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	d := f.startNow(r1.Cycle.ID)
+	f.must(f.st.FinalizeAttendance(f.ctx, f.owner.ID, d.Lesson.ID, []AttendanceEntry{
+		{ParticipationID: d.Participants[0].ID, Attendance: "ABSENT", NotifiedAt: &early},
+	}))
+	open, err := f.st.ListOpenMakeups(f.ctx)
+	f.must(err)
+	if len(open) != 1 {
+		t.Fatalf("expected 1 open makeup, got %+v", open)
+	}
+
+	// Create another SCHEDULED lesson for Fajar at the exact same slot with another teacher.
+	r2, err := f.st.CreateCycle(f.ctx, f.owner.ID, CreateCycleInput{
+		StudentID: stu.ID, Name: "Privat IPA", Service: "PRIVATE", Price: 400000, Total: 4,
+	})
+	f.must(err)
+	f.pay(r2.ID)
+	_, err = f.st.CreateLesson(f.ctx, f.owner.ID, CreateLessonInput{
+		Title: "IPA Rutin", TeacherID: otherTeacher.ID, StartsAt: "2027-03-10T10:00",
+		DurationMinutes: 60, Location: "R2", CycleIDs: []string{r2.ID},
+	})
+	f.must(err)
+
+	// Schedule makeup with the first teacher at the same time: teacher is free, student collides.
+	res, err := f.st.ScheduleMakeup(f.ctx, f.owner.ID, open[0].ID, ScheduleMakeupInput{
+		TeacherID: f.teacher.ID, StartsAt: "2027-03-10T10:00", DurationMinutes: 60, Location: "R1",
+	})
+	f.must(err)
+	found := false
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "bentrok") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected student conflict warning, got %v", res.Warnings)
+	}
+}

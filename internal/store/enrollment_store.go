@@ -233,6 +233,7 @@ type EnrollStudentInput struct {
 	StartDate       string `json:"startDate"` // YYYY-MM-DD (WIB), default besok
 	Discount        int    `json:"discount"`
 	DiscountNote    string `json:"discountNote"`
+	InvoiceDueDate  string `json:"invoiceDueDate"`
 	CreateInvoice   *bool  `json:"createInvoice"`
 }
 
@@ -541,7 +542,7 @@ func enrollStudentTx(ctx context.Context, tx *sql.Tx, actorID string, in EnrollS
 				invNotes += " (" + discountNote + ")"
 			}
 		}
-		inv, err := createInvoiceTx(ctx, tx, actorID, CreateInvoiceInput{CycleID: cid, Notes: invNotes})
+		inv, err := createInvoiceTx(ctx, tx, actorID, CreateInvoiceInput{CycleID: cid, DueDate: in.InvoiceDueDate, Notes: invNotes})
 		if err != nil {
 			return EnrollResult{}, err
 		}
@@ -846,7 +847,7 @@ func restoreRoutineLessonsTx(ctx context.Context, tx *sql.Tx, cycleID string, re
 		}
 		startDate = after.In(time.FixedZone("WIB", 7*3600)).Format("2006-01-02")
 	}
-	starts, err := generateRoutineStarts(startDate, startTime, days, 365)
+	starts, err := generateRoutineStarts(startDate, startTime, days, min(365, need+30))
 	if err != nil {
 		return 0, nil, err
 	}

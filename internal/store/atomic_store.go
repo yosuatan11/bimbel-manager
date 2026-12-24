@@ -129,6 +129,7 @@ func (s *SQLiteStore) WizardRegister(ctx context.Context, actorID string, in Wiz
 	if in.Enrollment != nil {
 		enrollIn := *in.Enrollment
 		enrollIn.StudentID = student.ID
+		enrollIn.InvoiceDueDate = in.InvoiceDueDate
 		enrollIn.CreateInvoice = &in.CreateInvoice
 		enrolled, err := enrollStudentTx(ctx, tx, actorID, enrollIn)
 		if err != nil {

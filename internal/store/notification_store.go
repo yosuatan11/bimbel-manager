@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"bimbel/internal/domain"
 )
 
 // Notifikasi: kejadian yang dikerjakan orang lain dan perlu diketahui seorang pengguna
@@ -85,6 +86,24 @@ func notifyTx(ctx context.Context, tx *sql.Tx, recipients []string, n notice) er
 		}
 	}
 	return nil
+}
+
+// ownerRecipientsTx: pemilik aktif saja (untuk notifikasi khusus keuangan/bukti bayar).
+func ownerRecipientsTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM users WHERE role = 'OWNER' AND active = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // staffRecipientsTx: pemilik dan admin aktif, kecuali yang melakukan kejadiannya.
@@ -215,7 +234,7 @@ func notifyPayoutTx(ctx context.Context, tx *sql.Tx, actorID, teacherID string, 
 }
 
 func notifyInvoiceProofTx(ctx context.Context, tx *sql.Tx, studentID, invoiceID, invNo string) error {
-	to, err := staffRecipientsTx(ctx, tx, "")
+	to, err := ownerRecipientsTx(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -315,7 +334,7 @@ func (s *SQLiteStore) MarkNotificationsRead(ctx context.Context, userID string, 
 		return err
 	}
 	if len(ids) > 200 {
-		return errors.New("terlalu banyak notifikasi")
+		return domain.NewBusinessError("Terlalu banyak notifikasi.")
 	}
 	args := []any{now, userID}
 	for _, id := range ids {

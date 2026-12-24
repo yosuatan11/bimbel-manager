@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"bimbel/internal/domain"
 )
 
 // Laporan yang diajukan guru sampai ke pemilik; hasil review sampai ke guru; pelaku tidak
@@ -110,5 +113,70 @@ func TestNotificationsFollowReportFlow(t *testing.T) {
 	}
 	if l := list(teacher.ID); l.Unread != 0 {
 		t.Fatalf("tandai semua dibaca: %+v", l)
+	}
+}
+
+func TestInvoiceProofNotifiesOwnerOnlyAndReadLimitIsBusinessError(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("OWNER_PASSWORD", "owner-password-123")
+	t.Setenv("PARENT_LINK_SECRET", "test-parent-link-secret-0123456789")
+	st, err := NewSQLiteStore(filepath.Join(t.TempDir(), "n2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, owner, err := st.Login(ctx, "owner@bimbel.local", "owner-password-123", "127.0.0.1", "test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mx, mn, ld, dur, gf, pf, pol := 2, 3, 7, 60, 25000, 70000, "REOPEN"
+	if _, err := st.UpdateSettings(ctx, owner.ID, UpdateSettingsInput{
+		Name: "Bimbel", GroupFee: &gf, PrivateFee: &pf, MaxMakeups: &mx, MinNoticeHours: &mn,
+		LinkDays: &ld, DurationMinutes: &dur, MakeupAbsencePolicy: &pol,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := st.CreateTeacher(ctx, owner.ID, CreateTeacherInput{
+		Name: "Admin Satu", Email: "admin@n.test", Password: "password123456", Role: "ADMIN",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	student, err := st.CreateStudent(ctx, owner.ID, StudentInput{Name: "Budi", Level: "SD 6", GuardianName: "Ibu Budi", GuardianPhone: "0812"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle, err := st.CreateCycle(ctx, owner.ID, CreateCycleInput{StudentID: student.ID, Name: "Privat 4x", Service: "PRIVATE", Price: 400000, Total: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := st.CreateInvoice(ctx, owner.ID, CreateInvoiceInput{CycleID: cycle.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveInvoiceProof(ctx, student.ID, inv.ID, "image/png", []byte("fake-png")); err != nil {
+		t.Fatal(err)
+	}
+	ownerList, err := st.ListNotifications(ctx, owner.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ownerList.Unread != 1 || ownerList.Items[0].Kind != "INVOICE_PROOF" {
+		t.Fatalf("owner must receive INVOICE_PROOF, got %+v", ownerList)
+	}
+	adminList, err := st.ListNotifications(ctx, admin.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adminList.Unread != 0 {
+		t.Fatalf("admin must not receive INVOICE_PROOF, got %+v", adminList)
+	}
+
+	tooMany := make([]string, 201)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("n-%d", i)
+	}
+	if err := st.MarkNotificationsRead(ctx, owner.ID, tooMany); !domain.IsBusinessError(err) {
+		t.Fatalf("expected business error for >200 notification ids, got %v", err)
 	}
 }

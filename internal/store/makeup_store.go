@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -105,13 +106,13 @@ func (s *SQLiteStore) ScheduleMakeup(ctx context.Context, actorID, makeupID stri
 	if err := validateTeacherTx(ctx, tx, in.TeacherID); err != nil {
 		return ScheduleMakeupResult{}, err
 	}
-	var status, cycleID, cycleName, cycleStatus, student string
+	var status, cycleID, studentID, cycleName, cycleStatus, student string
 	err = tx.QueryRowContext(ctx, `
-		SELECT m.status, c.id, c.name, COALESCE(c.status, 'ACTIVE'), st.name
+		SELECT m.status, c.id, c.student_id, c.name, COALESCE(c.status, 'ACTIVE'), st.name
 		FROM makeups m JOIN slots sl ON sl.id = m.slot_id
 		JOIN cycles c ON c.id = sl.cycle_id JOIN students st ON st.id = c.student_id
 		WHERE m.id = ?
-	`, makeupID).Scan(&status, &cycleID, &cycleName, &cycleStatus, &student)
+	`, makeupID).Scan(&status, &cycleID, &studentID, &cycleName, &cycleStatus, &student)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != "OPEN") {
 		return ScheduleMakeupResult{}, domain.NewBusinessError("Hak pengganti tidak ditemukan atau sudah digunakan.")
 	}
@@ -140,6 +141,17 @@ func (s *SQLiteStore) ScheduleMakeup(ctx context.Context, actorID, makeupID stri
 	if busy {
 		return ScheduleMakeupResult{}, domain.NewBusinessError("Jadwal bentrok dengan sesi lain untuk guru tersebut.")
 	}
+	var studentConflictTitle string
+	err = tx.QueryRowContext(ctx, `
+		SELECT l.title FROM lessons l
+		JOIN participations p ON p.lesson_id = l.id
+		JOIN cycles c ON c.id = p.cycle_id
+		WHERE c.student_id = ? AND l.status = 'SCHEDULED' AND l.starts_at < ? AND l.ends_at > ?
+		LIMIT 1
+	`, studentID, eISO, sISO).Scan(&studentConflictTitle)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ScheduleMakeupResult{}, err
+	}
 	lesson := Lesson{
 		ID: newID(), Title: "Pengganti — " + cycleName, TeacherID: in.TeacherID, StartsAt: sISO, EndsAt: eISO,
 		Location: in.Location, Status: "SCHEDULED", CreatedAt: nowUTC(), ParticipantCount: 1,
@@ -158,6 +170,9 @@ func (s *SQLiteStore) ScheduleMakeup(ctx context.Context, actorID, makeupID stri
 	warnings, err := availabilityWarningsTx(ctx, tx, in.TeacherID, []time.Time{start}, in.DurationMinutes)
 	if err != nil {
 		return ScheduleMakeupResult{}, err
+	}
+	if studentConflictTitle != "" {
+		warnings = append(warnings, fmt.Sprintf("Jadwal bentrok dengan sesi lain siswa (%s) pada waktu yang sama.", studentConflictTitle))
 	}
 	if err := logAudit(tx, actorID, "SCHEDULE_MAKEUP", lesson.ID, "Menjadwalkan sesi pengganti "+student); err != nil {
 		return ScheduleMakeupResult{}, err
