@@ -114,7 +114,16 @@ func saveReportTx(ctx context.Context, tx *sql.Tx, actorID string, in SaveReport
 		return Report{}, domain.NewBusinessError("Data kehadiran peserta tidak ditemukan.")
 	}
 	if _, _, _, err := requireLessonActorTx(ctx, tx, actorID, lessonID); err != nil {
-		return Report{}, err
+		// Penulis laporan yang sudah ada tetap boleh mengedit draft/revisinya
+		// sendiri walau guru sesi kemudian berubah.
+		var authorID string
+		aerr := tx.QueryRowContext(ctx, `
+			SELECT author_id FROM reports WHERE participation_id = ?
+			ORDER BY version DESC LIMIT 1
+		`, in.ParticipationID).Scan(&authorID)
+		if aerr != nil || authorID != actorID {
+			return Report{}, err
+		}
 	}
 	if !attendance.Valid || attendance.String != "PRESENT" {
 		return Report{}, domain.NewBusinessError("Laporan hanya dapat dibuat untuk peserta yang hadir.")
@@ -193,20 +202,23 @@ func (s *SQLiteStore) SubmitReport(ctx context.Context, actorID, reportID string
 }
 
 func submitReportTx(ctx context.Context, tx *sql.Tx, actorID, reportID string) error {
-	var lessonID, topic, progress, status string
+	var lessonID, topic, progress, status, authorID string
 	err := tx.QueryRowContext(ctx, `
-		SELECT p.lesson_id, r.topic, r.progress, r.status
+		SELECT p.lesson_id, r.topic, r.progress, r.status, r.author_id
 		FROM reports r JOIN participations p ON p.id = r.participation_id
 		WHERE r.id = ?
-	`, reportID).Scan(&lessonID, &topic, &progress, &status)
+	`, reportID).Scan(&lessonID, &topic, &progress, &status, &authorID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.NewBusinessError("Laporan tidak ditemukan.")
 	}
 	if err != nil {
 		return err
 	}
-	if _, _, _, err := requireLessonActorTx(ctx, tx, actorID, lessonID); err != nil {
-		return err
+	// Laporan milik guru = yang dia buat (author) atau sesi yang dia ajar.
+	if authorID != actorID {
+		if _, _, _, err := requireLessonActorTx(ctx, tx, actorID, lessonID); err != nil {
+			return err
+		}
 	}
 	if status != "DRAFT" && status != "REVISION" {
 		return domain.NewBusinessError("Laporan tidak bisa diajukan pada status ini.")
@@ -826,13 +838,13 @@ func formatIntDots(n int) string {
 }
 
 type ParentPortalData struct {
-	BimbelName      string         `json:"bimbelName"`
-	AdminWhatsapp   string         `json:"adminWhatsapp,omitempty"`
-	Student         Student        `json:"student"`
-	Cycles          []Cycle        `json:"cycles"`
-	UpcomingLessons []Lesson       `json:"upcomingLessons"`
-	Invoices        []Invoice      `json:"invoices"`
-	Reports         []Report       `json:"reports"`
+	BimbelName      string              `json:"bimbelName"`
+	AdminWhatsapp   string              `json:"adminWhatsapp,omitempty"`
+	Student         Student             `json:"student"`
+	Cycles          []Cycle             `json:"cycles"`
+	UpcomingLessons []Lesson            `json:"upcomingLessons"`
+	Invoices        []Invoice           `json:"invoices"`
+	Reports         []Report            `json:"reports"`
 	Announcements   []Announcement      `json:"announcements"`
 	ExamScores      []ExamScore         `json:"examScores"`
 	Siblings        []SiblingPortalLink `json:"siblings,omitempty"`
@@ -1077,14 +1089,10 @@ func (s *SQLiteStore) GetDashboardSummary(ctx context.Context, teacherID string)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'TEACHER' AND active = 1`).Scan(&d.ActiveTeachers)
 
 	if teacherID != "" {
-		_ = s.db.QueryRowContext(ctx, `
-			SELECT COUNT(DISTINCT c.student_id)
-			FROM cycles c
-			JOIN participations p ON p.cycle_id = c.id
-			JOIN lessons l ON l.id = p.lesson_id
-			JOIN students st ON st.id = c.student_id
-			WHERE st.active = 1 AND l.teacher_id = ?
-		`, teacherID).Scan(&d.ActiveStudents)
+		_ = s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM students st WHERE st.active = 1 AND `+
+				teacherTeachesStudentCondition("st.id"),
+			teacherTeachesStudentArgs(teacherID)...).Scan(&d.ActiveStudents)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lessons WHERE status = 'SCHEDULED' AND teacher_id = ?`, teacherID).Scan(&d.ScheduledLessons)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reports WHERE status = 'SUBMITTED' AND author_id = ?`, teacherID).Scan(&d.PendingReports)
 		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount), 0) FROM fees WHERE payout_id IS NULL AND teacher_id = ?`, teacherID).Scan(&d.UnpaidFees)

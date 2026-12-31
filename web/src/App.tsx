@@ -2229,7 +2229,7 @@ export default function App() {
                 <div className="space-y-4">
               <PageHeader
                 title="Siswa"
-                subtitle={`${fmtNum(students.filter((x) => x.active).length)} siswa aktif`}
+                subtitle={isStaff ? `${fmtNum(students.filter((x) => x.active).length)} siswa aktif` : 'Siswa yang Anda ajar.'}
                 tabs={studentTabs}
                 action={
                   isStaff && (
@@ -2365,6 +2365,7 @@ export default function App() {
               )}
 
               <StudentList
+                isStaff={isStaff}
                 students={students}
                 cycles={cycles}
                 classes={classes}
@@ -2608,7 +2609,7 @@ export default function App() {
             <div className="space-y-4">
               <PageHeader
                 title="Kelas Kelompok"
-                subtitle="Jadwal dan tagihan terbentuk otomatis saat siswa masuk."
+                subtitle={isStaff ? 'Jadwal dan tagihan terbentuk otomatis saat siswa masuk.' : 'Kelas yang Anda ajar.'}
                 action={
                   isStaff && (
                     <HeaderActions more={[]} placement="fab">
@@ -2635,7 +2636,11 @@ export default function App() {
                 >
                   {classes.filter((c) => (classTabFilter === 'ARCHIVED' ? c.archived : !c.archived)).length === 0 ? (
                     <p className="text-[13px] text-[#5d6b63]">
-                      {classTabFilter === 'ARCHIVED' ? 'Belum ada kelas terarsip.' : 'Belum ada kelas kelompok.'}
+                      {classTabFilter === 'ARCHIVED'
+                        ? 'Belum ada kelas terarsip.'
+                        : isStaff
+                          ? 'Belum ada kelas kelompok.'
+                          : 'Belum ada kelas yang Anda ajar.'}
                     </p>
                   ) : (
                     <div className="divide-y divide-[#EEF2EF]">
@@ -5130,7 +5135,7 @@ export default function App() {
                 }
               />
               <Panel
-                title="Daftar Laporan"
+                title={isStaff ? 'Daftar Laporan' : 'Laporan Saya'}
                 action={
                   <SubTabBar
                     items={[
@@ -5152,7 +5157,12 @@ export default function App() {
                         ? r.status === 'DRAFT' || r.status === 'REVISION'
                         : r.status === reportFilter,
                   )
-                  if (shown.length === 0) return <p className="text-[14px] text-[#5d6b63]">Belum ada laporan pada saringan ini.</p>
+                  if (shown.length === 0)
+                    return (
+                      <p className="text-[14px] text-[#5d6b63]">
+                        {isStaff ? 'Belum ada laporan pada saringan ini.' : 'Belum ada laporan Anda pada saringan ini.'}
+                      </p>
+                    )
                   return (
                     <div className="divide-y divide-[#EEF2EF]">
                       <Paged items={shown} resetKey={reportFilter}>

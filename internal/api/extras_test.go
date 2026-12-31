@@ -58,6 +58,14 @@ func TestAnnouncementsAndExamScores(t *testing.T) {
 	}
 	_ = json.Unmarshal(rawLink, &linkRes)
 
+	// Dina adalah siswa privat Pak Dani (guru hanya mencatat nilai siswanya).
+	if code, rawEnr := owner.do("POST", "/api/enrollments", map[string]any{
+		"studentId": stu.ID, "teacherId": teacher.ID, "name": "Privat Matematika",
+		"price": 600000, "total": 4, "daysOfWeek": []int{1, 3}, "startTime": "15:00",
+	}); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("enroll private failed: %d %s", code, string(rawEnr))
+	}
+
 	// 1. Pengumuman: Teacher dilarang buat (403); Owner buat -> tampil di portal wali
 	if code, _ := teacherClient.do("POST", "/api/announcements", map[string]string{
 		"title": "Test", "body": "Isi",
@@ -89,7 +97,8 @@ func TestAnnouncementsAndExamScores(t *testing.T) {
 	if !strings.Contains(string(htmlBefore), "Libur Akhir Tahun") {
 		t.Fatalf("expected announcement on parent portal")
 	}
-	if strings.Contains(string(htmlBefore), "88") {
+	// Cek label nilainya, bukan angka "88" yang bisa muncul di token/nomor lain.
+	if strings.Contains(string(htmlBefore), "Matematika (UTS)") {
 		t.Fatalf("pending exam score must not appear on parent portal")
 	}
 

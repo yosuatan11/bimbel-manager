@@ -151,13 +151,15 @@ func (s *SQLiteStore) ListExamScores(ctx context.Context, u User, studentID stri
 		args = append(args, strings.TrimSpace(studentID))
 	}
 	if u.Role != "OWNER" && u.Role != "ADMIN" {
-		query += ` AND EXISTS (
-			SELECT 1 FROM participations p
-			JOIN lessons l ON l.id = p.lesson_id
-			JOIN cycles c ON c.id = p.cycle_id
-			WHERE c.student_id = e.student_id AND l.teacher_id = ?
-		)`
+		// Guru hanya melihat nilai yang dia catat sendiri atau nilai siswa
+		// yang dia ajar.
+		query += ` AND (e.author_id = ? OR EXISTS (
+			SELECT 1 FROM students st
+			WHERE st.id = e.student_id AND st.active = 1 AND ` +
+			teacherTeachesStudentCondition("st.id") + `
+		))`
 		args = append(args, u.ID)
+		args = append(args, teacherTeachesStudentArgs(u.ID)...)
 	}
 	query += ` ORDER BY e.exam_date DESC, e.created_at DESC`
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -229,6 +231,18 @@ func (s *SQLiteStore) CreateExamScore(ctx context.Context, u User, in CreateExam
 	}
 	if _, err := time.Parse("2006-01-02", in.ExamDate); err != nil {
 		return ExamScore{}, domain.NewBusinessError("Format tanggal ujian tidak valid (YYYY-MM-DD).")
+	}
+
+	if u.Role != "OWNER" && u.Role != "ADMIN" {
+		// Guru hanya boleh mencatat nilai untuk siswa yang dia ajar. Dicek
+		// sebelum transaksi dibuka (pool SQLite satu koneksi).
+		ok, err := s.teacherTeachesStudent(ctx, u.ID, in.StudentID)
+		if err != nil {
+			return ExamScore{}, err
+		}
+		if !ok {
+			return ExamScore{}, domain.NewForbiddenError("Akses siswa hanya untuk pemilik, admin, atau guru pengampu.")
+		}
 	}
 
 	tx, err := s.beginTx(ctx)

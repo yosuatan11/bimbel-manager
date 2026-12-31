@@ -136,14 +136,10 @@ func (s *SQLiteStore) ListStudents(ctx context.Context, teacherID string) ([]Stu
 	`
 	var args []any
 	if teacherID != "" {
-		query += `
-		WHERE EXISTS (
-			SELECT 1 FROM cycles c
-			JOIN participations p ON p.cycle_id = c.id
-			JOIN lessons l ON l.id = p.lesson_id
-			WHERE c.student_id = st.id AND l.teacher_id = ?
-		)`
-		args = append(args, teacherID)
+		// Guru hanya melihat siswa aktif yang dia ajar (lihat
+		// teacherTeachesStudentCondition); owner/admin melihat semua.
+		query += ` WHERE st.active = 1 AND ` + teacherTeachesStudentCondition("st.id")
+		args = append(args, teacherTeachesStudentArgs(teacherID)...)
 	}
 	query += ` ORDER BY st.active DESC, st.name ASC`
 
@@ -302,6 +298,24 @@ func (s *SQLiteStore) GetStudentDetail(ctx context.Context, actor User, studentI
 	if err != nil {
 		return StudentDetail{}, err
 	}
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
+		ownCycles, err := s.listCyclesInternal(ctx, studentID, actor.ID)
+		if err != nil {
+			return StudentDetail{}, err
+		}
+		detail.Cycles = ownCycles
+		ownCycleIDs := map[string]bool{}
+		for _, c := range ownCycles {
+			ownCycleIDs[c.ID] = true
+		}
+		ownMakeups := []Makeup{}
+		for _, m := range detail.Makeups {
+			if ownCycleIDs[m.CycleID] {
+				ownMakeups = append(ownMakeups, m)
+			}
+		}
+		detail.Makeups = ownMakeups
+	}
 	if actor.Role != "OWNER" {
 		if actor.Role != "ADMIN" {
 			detail.Student.Address = ""
@@ -389,14 +403,23 @@ func (s *SQLiteStore) getStudentDetailInternal(ctx context.Context, studentID st
 
 // --- Classes ---
 
-func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
-	rows, err := s.db.QueryContext(ctx, `
+// ListClasses returns all classes for OWNER/ADMIN. For a TEACHER (or any
+// other non-staff role) it only returns the classes that teacher teaches,
+// per teacherTeachesClassCondition.
+func (s *SQLiteStore) ListClasses(ctx context.Context, actor User) ([]ClassGroup, error) {
+	query := `
 		SELECT cg.id, cg.name, cg.subject, cg.service, cg.location, cg.curriculum,
 		       cg.price, cg.total_sessions, cg.fee_per_session, COALESCE(cg.is_intensive, 0), cg.archived, cg.active,
 		       (SELECT COUNT(*) FROM memberships m WHERE m.class_id = cg.id AND m.active = 1) AS member_count
 		FROM class_groups cg
-		ORDER BY cg.archived ASC, cg.active DESC, cg.name ASC
-	`)
+	`
+	var args []any
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
+		query += ` WHERE ` + teacherTeachesClassCondition("cg.id")
+		args = append(args, teacherTeachesClassArgs(actor.ID)...)
+	}
+	query += ` ORDER BY cg.archived ASC, cg.active DESC, cg.name ASC`
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -421,6 +444,15 @@ func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 		return nil, err
 	}
 
+	if len(out) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(out))
+	schedArgs := make([]any, len(out))
+	for i, c := range out {
+		placeholders[i] = "?"
+		schedArgs[i] = c.ID
+	}
 	sRows, err := s.db.QueryContext(ctx, `
 		SELECT cs.id, cs.class_id, cs.label, cs.teacher_id, COALESCE(u.name, ''),
 		       cs.days_of_week, cs.start_time, cs.duration_minutes, cs.capacity,
@@ -428,9 +460,9 @@ func (s *SQLiteStore) ListClasses(ctx context.Context) ([]ClassGroup, error) {
 		       (SELECT COUNT(*) FROM memberships m WHERE m.schedule_id = cs.id AND m.active = 1) AS member_count
 		FROM class_schedules cs
 		LEFT JOIN users u ON u.id = cs.teacher_id
-		WHERE cs.active = 1
+		WHERE cs.active = 1 AND cs.class_id IN (`+strings.Join(placeholders, ",")+`)
 		ORDER BY cs.start_time ASC, cs.label ASC
-	`)
+	`, schedArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -534,14 +566,15 @@ func (s *SQLiteStore) CreateClass(ctx context.Context, actorID string, in ClassI
 
 func (s *SQLiteStore) ListClassMembers(ctx context.Context, actor User, classID string) ([]Membership, error) {
 	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
-		var n int
-		if err := s.db.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM lessons WHERE class_id = ? AND teacher_id = ?
-		`, classID, actor.ID).Scan(&n); err != nil {
+		// Guru hanya boleh melihat anggota kelas yang dia ajar (definisi yang
+		// sama dengan daftar kelas); kelas lain ditolak 403, konsisten dengan
+		// akses detail sesi/siswa milik guru lain.
+		ok, err := s.teacherTeachesClass(ctx, actor.ID, classID)
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
-			return []Membership{}, nil
+		if !ok {
+			return nil, domain.NewForbiddenError("Akses kelas hanya untuk pemilik, admin, atau guru pengampu kelas ini.")
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, `
@@ -912,11 +945,12 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 		args = append(args, studentID)
 	}
 	if teacherID != "" {
-		conds = append(conds, `EXISTS (
+		conds = append(conds, `(c.teacher_id = ? OR EXISTS (
 			SELECT 1 FROM participations p JOIN lessons l ON l.id = p.lesson_id
 			WHERE p.cycle_id = c.id AND l.teacher_id = ?
-		)`)
-		args = append(args, teacherID)
+			  AND l.status = 'SCHEDULED' AND l.ends_at >= ?
+		))`)
+		args = append(args, teacherID, teacherID, nowUTC())
 	}
 	if len(conds) > 0 {
 		query += ` WHERE ` + strings.Join(conds, ` AND `)

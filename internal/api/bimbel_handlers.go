@@ -166,7 +166,7 @@ func (h *Handler) markCyclePaid(w http.ResponseWriter, r *http.Request) {
 // --- Classes & Packages ---
 
 func (h *Handler) listClasses(w http.ResponseWriter, r *http.Request) {
-	out, err := h.store.ListClasses(r.Context())
+	out, err := h.store.ListClasses(r.Context(), currentUser(r))
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -67,6 +67,7 @@ const FILTERS: Array<[StudentFilter, string]> = [
 ]
 
 export function StudentList({
+  isStaff = true,
   students,
   cycles,
   classes,
@@ -76,6 +77,7 @@ export function StudentList({
   onFilter,
   onOpen,
 }: {
+  isStaff?: boolean
   students: Student[]
   cycles: Cycle[]
   classes: ClassGroup[]
@@ -131,7 +133,11 @@ export function StudentList({
     >
       {rows.length === 0 ? (
         <p className="text-[14.5px] text-[#5d6b63]">
-          {students.length === 0 ? 'Belum ada siswa. Mulai dari tombol Tambah Siswa.' : 'Tidak ada siswa yang cocok.'}
+          {students.length === 0
+            ? isStaff
+              ? 'Belum ada siswa. Mulai dari tombol Tambah Siswa.'
+              : 'Belum ada siswa yang Anda ajar.'
+            : 'Tidak ada siswa yang cocok.'}
         </p>
       ) : (
         <ul className="-mx-5 -my-5 divide-y divide-[#e6ede9]">
