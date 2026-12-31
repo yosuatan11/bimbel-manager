@@ -25,6 +25,25 @@ func (h *Handler) addClassSchedule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"schedule": sch, "warnings": warnings})
 }
 
+func (h *Handler) updateClassSchedule(w http.ResponseWriter, r *http.Request) {
+	var in store.CreateClassScheduleInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format permintaan tidak valid"})
+		return
+	}
+	// Admin tidak melihat honor; override honor lama dipertahankan.
+	preserveFee := currentUser(r).Role == "ADMIN"
+	res, err := h.store.UpdateClassSchedule(r.Context(), currentUser(r).ID, chi.URLParam(r, "id"), chi.URLParam(r, "scheduleId"), in, preserveFee)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if preserveFee {
+		res.Schedule.FeeOverride = nil
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *Handler) deleteClassSchedule(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.DeleteClassSchedule(r.Context(), currentUser(r).ID, chi.URLParam(r, "scheduleId")); err != nil {
 		writeErr(w, err)

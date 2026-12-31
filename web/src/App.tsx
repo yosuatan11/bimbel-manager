@@ -159,6 +159,8 @@ const waUrl = (phone: string, text: string) => {
   return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`
 }
 // Urutan tampil Senin..Minggu; nilai mengikuti konvensi backend (0=Minggu..6=Sabtu).
+// Jenjang siswa dari paling awal; TK sebelum SD.
+const STUDENT_LEVELS = ['TK', 'SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum']
 const DAY_CHIPS: Array<{ value: number; label: string; short: string }> = [
   { value: 1, label: 'Senin', short: 'Sen' },
   { value: 2, label: 'Selasa', short: 'Sel' },
@@ -265,6 +267,8 @@ export default function App() {
   const [newClassDays, setNewClassDays] = useState<number[]>([1, 4])
   const [addScheduleOpen, setAddScheduleOpen] = useState(false)
   const [newScheduleDays, setNewScheduleDays] = useState<number[]>([1, 4])
+  const [editingSchedule, setEditingSchedule] = useState<ClassSchedule | null>(null)
+  const [editScheduleDays, setEditScheduleDays] = useState<number[]>([])
   const [enrollModal, setEnrollModal] = useState<{ student?: Student; classGroup?: ClassGroup; mode: 'GROUP' | 'PRIVATE' } | null>(null)
   const [enrollDays, setEnrollDays] = useState<number[]>([1, 4])
   const [enrollClassId, setEnrollClassId] = useState('')
@@ -2275,7 +2279,7 @@ export default function App() {
                   >
                     <Input name="name" label="Nama Siswa *" required />
                     <Select name="level" label="Jenjang *" required defaultValue="SD 5">
-                      {['SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum'].map((lv) => (
+                      {STUDENT_LEVELS.map((lv) => (
                         <option key={lv} value={lv}>{lv}</option>
                       ))}
                     </Select>
@@ -2333,7 +2337,7 @@ export default function App() {
                       <Input name="name" label="Nama Siswa *" required />
                       <div className="grid grid-cols-2 gap-3">
                         <Select name="level" label="Jenjang *" required defaultValue="SD 5">
-                          {['SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum'].map((lv) => (
+                          {STUDENT_LEVELS.map((lv) => (
                             <option key={lv} value={lv}>{lv}</option>
                           ))}
                         </Select>
@@ -2807,7 +2811,7 @@ export default function App() {
                 <FormSection title="Siswa & wali" desc="Data anak dan kontak wali untuk tagihan dan tautan portal.">
                 <Input name="name" label="Nama Siswa *" required />
                 <Select name="level" label="Jenjang *" defaultValue="SD 5">
-                  {['SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum'].map((lv) => (
+                  {STUDENT_LEVELS.map((lv) => (
                     <option key={lv} value={lv}>{lv}</option>
                   ))}
                 </Select>
@@ -3302,7 +3306,7 @@ export default function App() {
                     <FormSection title="Data siswa" desc="Nama, jenjang, dan sekolah siswa.">
                     <Input name="name" label="Nama Siswa *" required defaultValue={editingStudent.name} />
                     <Select name="level" label="Jenjang *" required defaultValue={editingStudent.level}>
-                      {['SD 1', 'SD 2', 'SD 3', 'SD 4', 'SD 5', 'SD 6', 'SMP 7', 'SMP 8', 'SMP 9', 'SMA 10', 'SMA 11', 'SMA 12', 'Umum'].map((lv) => (
+                      {STUDENT_LEVELS.map((lv) => (
                         <option key={lv} value={lv}>{lv}</option>
                       ))}
                     </Select>
@@ -3667,6 +3671,107 @@ export default function App() {
                           </FormModal>
                         )}
 
+                        {isStaff && editingSchedule && (
+                          <FormModal title="Edit Jam" subtitle={`Pilihan jam ${editingSchedule.label} di kelas ${selectedClass.cls.name}`} {...modalProps(() => setEditingSchedule(null))}>
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault()
+                              const fd = new FormData(e.currentTarget)
+                              const teacherId = String(fd.get('teacherId') || '')
+                              if (!teacherId || editScheduleDays.length === 0) {
+                                setErr('Pilih guru dan minimal satu hari rutin.')
+                                return
+                              }
+                              const optOrNull = (name: string) =>
+                                String(fd.get(name) ?? '').trim() === '' ? null : num(fd, name)
+                              try {
+                                const res = await api.updateClassSchedule(selectedClass.cls.id, editingSchedule.id, {
+                                  label: String(fd.get('label') || '').trim() || 'Reguler',
+                                  teacherId,
+                                  daysOfWeek: editScheduleDays,
+                                  startTime: String(fd.get('startTime') || '15:00'),
+                                  durationMinutes: num(fd, 'durationMinutes', 60),
+                                  capacity: num(fd, 'capacity', 10),
+                                  priceOverride: optOrNull('priceOverride'),
+                                  ...(isOwner ? { feeOverride: optOrNull('feeOverride') } : {}),
+                                })
+                                notify(
+                                  res.lessonsMoved > 0
+                                    ? `Pilihan jam diubah, ${fmtNum(res.lessonsMoved)} sesi mendatang mengikuti jadwal baru`
+                                    : 'Pilihan jam diubah',
+                                )
+                                if (res.warnings?.length) setErr(res.warnings.join(' '))
+                                setEditingSchedule(null)
+                                refreshSome(['classes', 'lessons', 'cycles', 'audit'])
+                              } catch (ex: unknown) {
+                                setErr(errMsg(ex, 'Gagal mengubah pilihan jam'))
+                              }
+                            }}
+                            className="grid gap-3 sm:grid-cols-2"
+                          >
+                            <Input name="label" label="Label Jam *" required placeholder="Mis. Pagi / Sore" defaultValue={editingSchedule.label} />
+                            <Select name="teacherId" label="Guru *" required defaultValue={editingSchedule.teacherId}>
+                              <option value="">Pilih guru...</option>
+                              {teachers
+                                .filter((t) => t.active || t.id === editingSchedule.teacherId)
+                                .map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                            </Select>
+                            <TimePicker name="startTime" label="Jam Mulai *" defaultValue={editingSchedule.startTime} />
+                            <NumberInput name="durationMinutes" label="Durasi (menit)" defaultValue={editingSchedule.durationMinutes} />
+                            <NumberInput name="capacity" label="Kapasitas" defaultValue={editingSchedule.capacity} />
+                            <NumberInput
+                              name="priceOverride"
+                              label="Harga khusus (opsional)"
+                              placeholder="Ikut harga kelas"
+                              defaultValue={editingSchedule.priceOverride ?? ''}
+                            />
+                            {isOwner && (
+                              <NumberInput
+                                name="feeOverride"
+                                label="Honor khusus per sesi (opsional)"
+                                placeholder="Ikut honor kelas"
+                                defaultValue={editingSchedule.feeOverride ?? ''}
+                              />
+                            )}
+                            <div className="sm:col-span-2 flex flex-wrap gap-1">
+                              {DAY_CHIPS.map((d) => {
+                                const active = editScheduleDays.includes(d.value)
+                                return (
+                                  <button
+                                    key={d.value}
+                                    type="button"
+                                    onClick={() =>
+                                      setEditScheduleDays((prev) =>
+                                        prev.includes(d.value) ? prev.filter((x) => x !== d.value) : [...prev, d.value],
+                                      )
+                                    }
+                                    className={`h-10 px-3 rounded-lg text-[14px] font-semibold border cursor-pointer ${
+                                      active ? 'bg-[#1f5d40] text-white border-[#1f5d40]' : 'bg-white border-[#cbd5cf] text-[#4C5751]'
+                                    }`}
+                                  >
+                                    {d.short}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            <p className="sm:col-span-2 text-[13px] text-[#5d6b63]">
+                              Sesi mendatang yang belum mulai mengikuti hari, jam, dan guru baru; jumlah sisa pertemuan tetap.
+                              Sesi yang sudah selesai tidak berubah. Harga dan honor khusus berlaku untuk pendaftaran baru.
+                            </p>
+                            <div className="sm:col-span-2 flex justify-end gap-2">
+                              <Button type="button" variant="secondary" onClick={() => closeModal(() => setEditingSchedule(null))}>
+                                Batal
+                              </Button>
+                              <Button type="submit">Simpan Perubahan</Button>
+                            </div>
+                          </form>
+                          </FormModal>
+                        )}
+
                         {((classes.find((x) => x.id === selectedClass.cls.id)?.schedules) || []).length === 0 ? (
                           <p className="text-[14px] text-[#5d6b63]">Belum ada pilihan jam. Tambahkan pilihan jam dulu.</p>
                         ) : (
@@ -3682,6 +3787,18 @@ export default function App() {
                                   </p>
                                 </div>
                                 {isStaff && (
+                                  <div className="flex items-center gap-1">
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      onClick={() => {
+                                        setEditScheduleDays([...sch.daysOfWeek])
+                                        setEditingSchedule(sch)
+                                      }}
+                                    >
+                                      Edit
+                                    </Button>
                                   <MoreMenu
                                     compact
                                     size="sm"
@@ -3707,6 +3824,7 @@ export default function App() {
                                       },
                                     ]}
                                   />
+                                  </div>
                                 )}
                               </div>
                             ))}

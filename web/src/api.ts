@@ -476,6 +476,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  updateClassSchedule: (
+    classId: string,
+    scheduleId: string,
+    body: {
+      label: string
+      teacherId: string
+      daysOfWeek: number[]
+      startTime: string
+      durationMinutes?: number
+      capacity?: number
+      priceOverride?: number | null
+      feeOverride?: number | null
+    },
+  ) =>
+    req<{ schedule: ClassSchedule; warnings?: string[]; lessonsMoved: number }>(
+      `/api/classes/${classId}/schedules/${scheduleId}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
   deleteClassSchedule: (classId: string, scheduleId: string) =>
     req(`/api/classes/${classId}/schedules/${scheduleId}`, { method: 'DELETE' }),
   renewClassCycles: (classId: string) =>

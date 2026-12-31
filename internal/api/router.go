@@ -91,6 +91,7 @@ func NewRouter(s *store.SQLiteStore) http.Handler {
 			r.Get("/classes", h.listClasses)
 			r.With(h.requireStaff).Post("/classes", h.createClass)
 			r.With(h.requireStaff).Post("/classes/{id}/schedules", h.addClassSchedule)
+			r.With(h.requireStaff).Put("/classes/{id}/schedules/{scheduleId}", h.updateClassSchedule)
 			r.With(h.requireStaff).Delete("/classes/{id}/schedules/{scheduleId}", h.deleteClassSchedule)
 			r.With(h.requireStaff).Post("/classes/{id}/renew-all", h.renewClassCycles)
 			r.Get("/classes/{id}/members", h.listClassMembers)

@@ -393,6 +393,15 @@ bukan tiga kelas terpisah:
   diperingatkan saat memasukkan siswa.
 - Daftar Kelas tetap satu baris per kelas; pilihan jam terlihat saat kelas
   dibuka, lengkap dengan jumlah siswa per jam.
+- **Edit pilihan jam (31 Desember 2026):** label, guru, hari, jam, durasi,
+  kapasitas, dan override harga/honor bisa diubah dari halaman Kelas.
+  Sesi mendatang yang belum mulai milik siswa aktif digeser mengikuti pola
+  baru dengan jumlah sisa pertemuan tetap; sesi selesai/berlangsung tidak
+  diubah. Bentrok guru/siswa diperingatkan, tidak memblokir. Kapasitas
+  tidak boleh di bawah siswa aktif dan tidak boleh ada pilihan jam identik
+  di kelas yang sama. Override harga/honor berlaku untuk pendaftaran baru.
+- **Jenjang TK (31 Desember 2026):** TK adalah jenjang paling awal sebelum
+  SD 1 di semua form siswa (tambah, edit, trial, wizard).
 
 ### Keputusan analisa lanjutan 23 Desember 2026
 
