@@ -186,8 +186,11 @@ type Participation struct {
 	AbsenceReason string  `json:"absenceReason"`
 	OriginSlotID  *string `json:"originSlotId"`
 	MakeupID      *string `json:"makeupId"`
-	Paid          bool    `json:"paid"`
-	Service       string  `json:"service,omitempty"`
+	// Paid hanya untuk Owner/Admin; untuk guru field ini dihilangkan dan
+	// diganti AttendanceLocked yang generik (tanpa alasan pembayaran).
+	Paid             *bool  `json:"paid,omitempty"`
+	AttendanceLocked bool   `json:"attendanceLocked,omitempty"`
+	Service          string `json:"service,omitempty"`
 	// MinNoticeHours: batas kabar absen agar siswa privat mendapat hak pengganti.
 	MinNoticeHours int `json:"minNoticeHours"`
 }

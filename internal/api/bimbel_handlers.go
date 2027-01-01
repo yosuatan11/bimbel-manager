@@ -271,6 +271,11 @@ func (h *Handler) listPackages(w http.ResponseWriter, r *http.Request) {
 			out[i].FeePerSession = 0
 		}
 	}
+	if currentUser(r).Role == "TEACHER" {
+		for i := range out {
+			out[i].Price = 0
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -329,6 +334,9 @@ func (h *Handler) getLessonDetail(w http.ResponseWriter, r *http.Request) {
 	if u.Role == "TEACHER" {
 		for i := range out.Participants {
 			out.Participants[i].GuardianPhone = ""
+			// Status pembayaran tidak dikirim ke guru; UI memakai
+			// attendanceLocked generik untuk peserta yang absennya ditahan.
+			out.Participants[i].Paid = nil
 		}
 	}
 	if u.Role == "TEACHER" && out.Lesson.TeacherID != u.ID {

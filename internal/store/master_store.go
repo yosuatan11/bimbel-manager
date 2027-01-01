@@ -482,7 +482,19 @@ func (s *SQLiteStore) ListClasses(ctx context.Context, actor User) ([]ClassGroup
 			out[idx].Schedules = append(out[idx].Schedules, sch)
 		}
 	}
-	return out, sRows.Err()
+	if err := sRows.Err(); err != nil {
+		return nil, err
+	}
+	if actor.Role != "OWNER" && actor.Role != "ADMIN" {
+		// Guru tidak melihat harga kelas maupun harga khusus pilihan jam.
+		for i := range out {
+			out[i].Price = 0
+			for j := range out[i].Schedules {
+				out[i].Schedules[j].PriceOverride = nil
+			}
+		}
+	}
+	return out, nil
 }
 
 type ClassInput struct {
@@ -982,10 +994,20 @@ func (s *SQLiteStore) listCyclesInternal(ctx context.Context, studentID, teacher
 		}
 		c.State = domain.CycleState(c.Total, c.UsedSlots, c.PendingMakeups, c.PaidAt != nil)
 		if teacherID != "" {
+			// Guru tidak melihat harga paket maupun status pembayaran siswa;
+			// sisa pertemuan/kuota tetap tampil. State dihitung dari kuota saja
+			// agar tidak menjadi "Menunggu pembayaran".
+			c.Price = 0
+			c.Discount = 0
+			c.DiscountNote = ""
+			c.PaidAt = nil
 			c.PaymentMethod = ""
 			c.PaymentReference = ""
 			c.TeacherPercent = 0
 			c.FeePerSession = 0
+			c.RefundAmount = 0
+			c.RefundPaidAt = nil
+			c.State = domain.CycleState(c.Total, c.UsedSlots, c.PendingMakeups, true)
 		}
 		out = append(out, c)
 	}

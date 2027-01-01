@@ -28,11 +28,13 @@ function scheduleLabel(c: Cycle, classes: ClassGroup[]) {
   return `${[...slot.daysOfWeek].sort((a, b) => a - b).map((d) => DAYS[d % 7]).join(', ')} ${(slot.startTime || '').replace(':', '.')}`.trim()
 }
 
-function StatusBadge({ cycle: c }: { cycle: Cycle }) {
+function StatusBadge({ cycle: c, isStaff = true }: { cycle: Cycle; isStaff?: boolean }) {
   if (c.status === 'STOPPED') return <Badge tone="neutral">Berhenti</Badge>
   if (c.status === 'COMPLETED') return <Badge tone="neutral">Selesai</Badge>
   if (c.status === 'PAUSED') return <Badge tone="neutral">Cuti</Badge>
   if (isTrial(c)) return <Badge tone="neutral">Trial</Badge>
+  // Guru tidak melihat status pembayaran; cukup status paketnya berjalan.
+  if (!isStaff) return <Badge tone="brand">Aktif</Badge>
   return c.paidAt ? <Badge tone="brand">Lunas</Badge> : <Badge tone="warn">Belum lunas</Badge>
 }
 
@@ -122,7 +124,7 @@ export function StudentList({
             onChange={(e) => onFilter(e.target.value as StudentFilter)}
             className="h-11 w-full sm:w-48"
           >
-            {FILTERS.map(([value, label]) => (
+            {FILTERS.filter(([value]) => isStaff || value !== 'UNPAID').map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -184,7 +186,7 @@ export function StudentList({
                         <Progress cycle={c} />
                       </span>
                       <span>
-                        <StatusBadge cycle={c} />
+                        <StatusBadge cycle={c} isStaff={isStaff} />
                       </span>
                     </span>
                   ))}
@@ -232,7 +234,7 @@ function PackageCard({
   const canTransfer = isStaff && !past && c.service === 'GROUP' && slotsLeft(c) > 0
   const canStop = isStaff && !isTrial(c) && !past
   const renewFirst = !canPay && isLow(c)
-  const details = [scheduleLabel(c, classes), c.teacherName, isTrial(c) ? 'Sesi coba gratis' : rp(c.price)].filter(Boolean)
+  const details = [scheduleLabel(c, classes), c.teacherName, isTrial(c) ? 'Sesi coba gratis' : isStaff ? rp(c.price) : ''].filter(Boolean)
 
   return (
     <div className="border-t border-[#e6ede9] px-5 py-5 first:border-t-0">
@@ -246,7 +248,7 @@ function PackageCard({
             </p>
           )}
         </div>
-        <StatusBadge cycle={c} />
+        <StatusBadge cycle={c} isStaff={isStaff} />
       </div>
       <div className="mt-3 text-[14.5px]">
         <Progress cycle={c} />

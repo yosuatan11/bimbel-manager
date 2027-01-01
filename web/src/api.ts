@@ -186,7 +186,8 @@ export interface Participation {
   notifiedAt: string | null
   absenceReason: string
   makeupId: string | null
-  paid: boolean
+  paid?: boolean
+  attendanceLocked?: boolean
   service?: 'GROUP' | 'PRIVATE'
   minNoticeHours: number
 }

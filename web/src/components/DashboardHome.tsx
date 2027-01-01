@@ -120,13 +120,14 @@ const dueLabel = (dueDate: string) => {
   return `jatuh tempo ${fmtDateShort(dueDate)}`
 }
 
-const cyclesToRenew = (cycles: Cycle[]) =>
+const cyclesToRenew = (cycles: Cycle[], showPayment = true) =>
   cycles
     .filter(
       (c) =>
         (c.status || 'ACTIVE') === 'ACTIVE' &&
-        c.paidAt &&
-        c.paymentMethod !== 'TRIAL' &&
+        // Guru tidak menerima status pembayaran; paket hampir habis tetap
+        // ditampilkan dari sisa pertemuannya saja.
+        (!showPayment || (c.paidAt && c.paymentMethod !== 'TRIAL')) &&
         c.total > 1 &&
         c.total - c.usedSlots <= 2 &&
         // Sudah diperpanjang: ada paket aktif lain di kelas/les yang sama.
@@ -245,7 +246,7 @@ export function DashboardHome({
   const draftReports = reports.filter((r) => r.status === 'DRAFT' || r.status === 'REVISION')
   const approvedReports = reports.filter((r) => r.status === 'APPROVED')
   const chase = isOwner ? invoicesToChase(invoices) : []
-  const renewals = cyclesToRenew(cycles)
+  const renewals = cyclesToRenew(cycles, isStaff)
 
   const openLesson = onOpenLesson
 

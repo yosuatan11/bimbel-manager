@@ -1405,9 +1405,10 @@ export default function App() {
       .filter((a) => a.teacherId === teacherId && a.dayOfWeek === day)
       .sort((a, b) => a.startTime.localeCompare(b.startTime))
 
-  // Peserta yang absennya bisa diisi sekarang; yang belum lunas ditahan sampai lunas.
-  const finishable = (selectedLesson?.participants || []).filter((p) => p.paid && !p.attendance)
-  const heldUnpaid = (selectedLesson?.participants || []).filter((p) => !p.paid && !p.attendance)
+  // Peserta yang absennya bisa diisi sekarang; yang ditahan (attendanceLocked)
+  // dilengkapi nanti. Guru tidak melihat alasan penahanannya.
+  const finishable = (selectedLesson?.participants || []).filter((p) => !p.attendanceLocked && !p.attendance)
+  const heldLocked = (selectedLesson?.participants || []).filter((p) => p.attendanceLocked && !p.attendance)
 
   const openEnroll = (s: Student) => {
     const firstCls = classes.find((c) => c.active && !c.archived)
@@ -1576,6 +1577,7 @@ export default function App() {
             onOpenNotification={openNotification}
             onReadAllNotifications={readAllNotifications}
             account={account}
+            searchHint={isOwner ? undefined : 'Cari siswa atau jadwal…'}
           />
           <div className="px-4 pb-28 pt-5 md:px-6 md:pb-10 md:pt-4">
         <main className="min-w-0 space-y-5">
@@ -2658,7 +2660,7 @@ export default function App() {
                                 </Badge>
                               </>
                             }
-                            meta={`${c.subject} · ${rp(c.price)} (${fmtNum(c.totalSessions)}x) · ${(c.schedules || []).length} jam · ${fmtNum(c.memberCount)} siswa${isOwner ? ` · Honor ${rp(c.feePerSession)}` : ''}`}
+                            meta={`${c.subject} · ${isStaff ? `${rp(c.price)} (${fmtNum(c.totalSessions)}x)` : `${fmtNum(c.totalSessions)}x pertemuan`} · ${(c.schedules || []).length} jam · ${fmtNum(c.memberCount)} siswa${isOwner ? ` · Honor ${rp(c.feePerSession)}` : ''}`}
                             onOpen={() => {
                               setAddScheduleOpen(false)
                               openClassMembers(c)
@@ -3556,7 +3558,7 @@ export default function App() {
               <BackLink onClick={leaveDetail}>{backLabel}</BackLink>
               <PageHeader
                 title={selectedClass.cls.name}
-                subtitle={`${selectedClass.cls.subject} · ${rp(selectedClass.cls.price)} untuk ${fmtNum(selectedClass.cls.totalSessions)} pertemuan`}
+                subtitle={isStaff ? `${selectedClass.cls.subject} · ${rp(selectedClass.cls.price)} untuk ${fmtNum(selectedClass.cls.totalSessions)} pertemuan` : `${selectedClass.cls.subject} · ${fmtNum(selectedClass.cls.totalSessions)} pertemuan`}
                 action={
                   isStaff && (
                     <HeaderActions
@@ -3999,8 +4001,10 @@ export default function App() {
                           const participants = finishable
                           if (participants.length === 0) {
                             setFinishErr(
-                              heldUnpaid.length > 0
-                                ? 'Semua peserta sesi ini belum lunas. Catat pelunasannya dulu.'
+                              heldLocked.length > 0
+                                ? isStaff
+                                  ? 'Semua peserta sesi ini belum lunas. Catat pelunasannya dulu.'
+                                  : 'Absen peserta sesi ini belum dapat diisi. Hubungi pemilik atau admin bimbel.'
                                 : 'Belum ada peserta. Tambahkan peserta dulu.',
                             )
                             return
@@ -4199,9 +4203,17 @@ export default function App() {
                           {(selectedLesson.participants || []).length === 0 && (
                             <p className="text-[13px] text-[#5d6b63]">Belum ada peserta pada sesi ini.</p>
                           )}
-                          {heldUnpaid.length > 0 && (
+                          {heldLocked.length > 0 && (
                             <p className="text-[14px] text-[#92400E] bg-[#FEF3C7] p-2.5 rounded-lg">
-                              Belum lunas: <b>{heldUnpaid.map((p) => p.studentName).join(', ')}</b>. Absennya ditahan dan bisa dilengkapi di sesi ini setelah lunas.
+                              {isStaff ? (
+                                <>
+                                  Belum lunas: <b>{heldLocked.map((p) => p.studentName).join(', ')}</b>. Absennya ditahan dan bisa dilengkapi di sesi ini setelah lunas.
+                                </>
+                              ) : (
+                                <>
+                                  Absen belum dapat diisi: <b>{heldLocked.map((p) => p.studentName).join(', ')}</b>. Hubungi pemilik atau admin bimbel; absennya bisa dilengkapi di sesi ini nanti.
+                                </>
+                              )}
                             </p>
                           )}
                         </div>
@@ -4243,9 +4255,11 @@ export default function App() {
                                         ? 'Absen'
                                         : selectedLesson.lesson.status !== 'COMPLETED'
                                           ? '-'
-                                          : p.paid
-                                            ? 'Absen belum diisi'
-                                            : 'Ditahan, belum lunas'}
+                                          : p.attendanceLocked
+                                            ? isStaff
+                                              ? 'Ditahan, belum lunas'
+                                              : 'Absen ditahan'
+                                            : 'Absen belum diisi'}
                                 </Badge>
                                 {p.attendance === 'PRESENT' &&
                                   (rep ? (

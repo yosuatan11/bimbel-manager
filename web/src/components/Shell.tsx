@@ -492,6 +492,7 @@ export function TopBar({
   onOpenNotification,
   onReadAllNotifications,
   account,
+  searchHint = 'Cari siswa, jadwal, atau tagihan…',
 }: {
   title: string
   query: string
@@ -501,6 +502,7 @@ export function TopBar({
   onOpenNotification: (n: AppNotification) => void
   onReadAllNotifications: () => void
   account: Account
+  searchHint?: string
 }) {
   // Di HP pencarian cukup satu ikon, supaya bar atas tidak memakan dua baris.
   const [searching, setSearching] = useState(false)
@@ -518,6 +520,7 @@ export function TopBar({
         <div className={`${searching ? '' : 'max-md:hidden'} min-w-0 flex-1 md:mr-auto md:max-w-[480px]`}>
           <SearchBox
             key={searching ? 'open' : 'idle'}
+            hint={searchHint}
             autoFocus={searching}
             query={query}
             onQuery={onQuery}
@@ -576,11 +579,13 @@ function SearchBox({
   onQuery,
   results,
   autoFocus,
+  hint = 'Cari siswa, jadwal, atau tagihan…',
 }: {
   query: string
   onQuery: (v: string) => void
   results: SearchResult[]
   autoFocus: boolean
+  hint?: string
 }) {
   return (
     <div className="relative">
@@ -588,11 +593,11 @@ function SearchBox({
       <input
         type="search"
         autoFocus={autoFocus}
-        aria-label="Cari siswa, jadwal, atau tagihan"
+        aria-label={hint.replace(/…$/, "")}
         value={query}
         onChange={(e) => onQuery(e.target.value)}
         onKeyDown={(e) => e.key === 'Escape' && onQuery('')}
-        placeholder="Cari siswa, jadwal, atau tagihan…"
+        placeholder={hint}
         className="glass h-12 w-full rounded-full pl-12 pr-4 text-[16px] text-[#17231d] placeholder:text-[#4a5a51] md:text-[15px]"
       />
       {query.trim() && (

@@ -99,11 +99,14 @@ func (s *SQLiteStore) GetLessonDetail(ctx context.Context, lessonID string) (Les
 	var parts []Participation
 	for pRows.Next() {
 		var p Participation
+		var paid bool
 		if err := pRows.Scan(&p.ID, &p.LessonID, &p.CycleID, &p.StudentID, &p.StudentName, &p.GuardianPhone, &p.CycleName,
 			&p.Attendance, &p.NotifiedAt, &p.AbsenceReason, &p.OriginSlotID, &p.MakeupID,
-			&p.Paid, &p.Service, &p.MinNoticeHours); err != nil {
+			&paid, &p.Service, &p.MinNoticeHours); err != nil {
 			return LessonDetail{}, err
 		}
+		p.Paid = &paid
+		p.AttendanceLocked = !paid
 		parts = append(parts, p)
 	}
 
@@ -1183,7 +1186,7 @@ func finalizeAttendanceTx(ctx context.Context, tx *sql.Tx, actorID, lessonID str
 			return err
 		}
 		if !paidAt.Valid {
-			return domain.NewBusinessError("Siklus siswa belum lunas, tidak dapat memfinalisasi kehadiran.")
+			return domain.NewBusinessError("Absen peserta ini belum dapat difinalisasi. Hubungi pemilik atau admin bimbel.")
 		}
 
 		var notifiedAtPtr *time.Time

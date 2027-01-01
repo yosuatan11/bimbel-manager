@@ -96,7 +96,7 @@ func TestOldTrialLessonGetsParticipant(t *testing.T) {
 	}
 	f.must(f.st.repairTrialLessons())
 	f.must(f.st.repairTrialLessons())
-	if d := f.detail(res.Lesson.ID); len(d.Participants) != 1 || !d.Participants[0].Paid {
+	if d := f.detail(res.Lesson.ID); len(d.Participants) != 1 || d.Participants[0].Paid == nil || !*d.Participants[0].Paid {
 		t.Fatalf("trial lesson not repaired: %+v", d.Participants)
 	}
 }
@@ -119,8 +119,9 @@ func TestUnpaidStudentDoesNotBlockClassAttendance(t *testing.T) {
 	if n := f.count(`SELECT COUNT(*) FROM slots WHERE cycle_id = ? AND consumed_at IS NOT NULL`, unpaid.Cycle.ID); n != 0 {
 		t.Fatal("unpaid slot consumed")
 	}
-	// Tetap harus lunas dulu sebelum absennya diisi.
-	f.wantErr(f.st.FinalizeAttendance(f.ctx, f.owner.ID, d.Lesson.ID, present(unpaid.Cycle.ID)), "belum lunas")
+	// Tetap harus lunas dulu sebelum absennya diisi; pesan errornya generik
+	// agar guru tidak melihat status pembayaran siswa.
+	f.wantErr(f.st.FinalizeAttendance(f.ctx, f.owner.ID, d.Lesson.ID, present(unpaid.Cycle.ID)), "belum dapat difinalisasi")
 	f.pay(unpaid.Cycle.ID)
 	lessons, err := f.st.ListLessons(f.ctx, "", "COMPLETED")
 	f.must(err)
